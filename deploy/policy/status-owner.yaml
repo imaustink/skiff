@@ -1,0 +1,42 @@
+# A Mac writes only its own entry in status.nodes.
+#
+# RBAC can grant "patch status", not "patch your entry of status". Every
+# Mac's identity is system:node:<name>, so: for a status write by a node,
+# every entry that is not that node's must come out as it went in.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: skiff-status-owner
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["skiff.kurpuis.com"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["*/status"]
+  matchConditions:
+    - name: by-a-node
+      expression: request.userInfo.username.startsWith('system:node:')
+  variables:
+    - name: me
+      expression: request.userInfo.username.substring(12)
+    - name: others
+      expression: >-
+        has(object.status) && has(object.status.nodes)
+          ? object.status.nodes.filter(n, n.name != variables.me) : []
+    - name: oldOthers
+      expression: >-
+        has(oldObject.status) && has(oldObject.status.nodes)
+          ? oldObject.status.nodes.filter(n, n.name != variables.me) : []
+  validations:
+    - expression: variables.others == variables.oldOthers
+      message: a Mac may only write its own entry in status.nodes
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: skiff-status-owner
+spec:
+  policyName: skiff-status-owner
+  validationActions: [Deny]

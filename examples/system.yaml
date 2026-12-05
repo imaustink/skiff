@@ -1,0 +1,52 @@
+# One of each of these applies to a Mac: when two select the same Mac, the
+# oldest wins and the other reports Conflict.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacHostname
+metadata: {name: names, namespace: mac-system}
+spec:
+  computerName: $(NODE_NAME)      # also $(SERIAL)
+  localHostName: $(NODE_NAME)
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacTimeZone
+metadata: {name: pacific, namespace: mac-system}
+spec:
+  timeZone: America/Los_Angeles
+  networkTime: true
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacFirewall
+metadata: {name: firewall, namespace: mac-system}
+spec:
+  enabled: true
+  stealthMode: true
+  allowSigned: true
+---
+# Turning Remote Login on or off needs Full Disk Access for /usr/local/bin/skiff.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacRemoteAccess
+metadata: {name: ssh-on, namespace: mac-system}
+spec:
+  remoteLogin: true
+  screenSharing: false
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacPowerSettings
+metadata: {name: power, namespace: mac-system}
+spec:
+  ac:
+    sleepMinutes: 0
+    displaySleepMinutes: 15
+    wakeOnNetwork: true
+  battery:
+    displaySleepMinutes: 5
+    lowPowerMode: false
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSoftwareUpdate
+metadata: {name: updates, namespace: mac-system}
+spec:
+  automaticCheck: true
+  automaticDownload: true
+  installSecurityResponses: true
+  installMacOSUpdates: false

@@ -1,20 +1,232 @@
 # skiff
 
-Manage Macs from a Kubernetes cluster, with root on each Mac, through a
-[Virtual Kubelet](https://github.com/virtual-kubelet/virtual-kubelet)
-provider.
+Manage Macs from a Kubernetes cluster with custom resources.
 
-Each Mac runs one small binary as a root launchd daemon. It joins the cluster
-as a node (`mac-<hostname>`), and pods bound to it run as launchd jobs from a
-local allowlist. Desired state lives in git, so a Mac that is asleep or away
-just catches up when it comes back.
+Argo CD (or `kubectl apply`) puts resources like `HomebrewCask`, `MacDefaults`
+or `MacFirewall` in a namespace. A small root daemon on each Mac watches them,
+applies the ones that select it, and writes back how it went, per Mac, in the
+resource's status. Desired state lives in git, so a Mac that is asleep or away
+catches up when it comes back.
 
-Status: design and a working spike. See [managed-macs.md](managed-macs.md)
-for the plan, the decisions behind it, and the Phase 0 results.
+```console
+$ kubectl get nodes -l skiff.kurpuis.com/managed
+NAME             STATUS   ROLES    AGE   VERSION
+mac-studio       Ready    <none>   12d   skiff
+mac-air          NotReady <none>   12d   skiff      # lid closed
 
-## Layout
+$ kubectl -n mac-system get homebrewcasks
+NAME      CASK      ENSURE    AGE
+firefox   firefox   present   3d
 
-- `managed-macs.md`: plan, decisions, spike results, open questions.
-- `spike/`: Phase 0 spike. A Virtual Kubelet node with a mock provider: TLS
-  bootstrap from a k3s (`K10`) or ferry (`F10`) bootstrap token, the k3s agent
-  tunnel, and kubelet-API auth. `cd spike && go build`.
+$ kubectl -n mac-system get homebrewcask firefox -o jsonpath='{.status.nodes}' | jq
+[{"name": "mac-studio", "phase": "Applied", "observedGeneration": 1, ...},
+ {"name": "mac-air",    "phase": "Applied", "observedGeneration": 1, ...}]
+```
+
+Status: Phase 1. Everything below works end to end against a 1.37 cluster in
+dev mode (unprivileged), and root mode (what `skiff join` installs) has been
+run on a real Mac for packages, files, defaults and launchd; the system kinds
+are next. See [managed-macs.md](managed-macs.md)
+for the design and the decisions behind it.
+
+## How it works
+
+- **One binary, one launchd daemon** (`com.kurpuis.skiff`, root). It joins
+  the cluster with a bootstrap token, as a Node named `mac-<hostname>`, and
+  every connection is the Mac dialing out to the API server.
+- **A Node, but no pods.** skiff runs only the node half of
+  [Virtual Kubelet](https://github.com/virtual-kubelet/virtual-kubelet):
+  registration, labels, and the lease, so `kubectl get nodes` shows each Mac
+  and a closed lid shows as NotReady. Pod capacity is 0 and the Node carries
+  a `skiff.kurpuis.com/managed=true:NoSchedule` taint. Nothing is ever run as
+  a pod, so nothing in the cluster can get a root shell on a Mac.
+- **Labels describe the Mac** and resources pick Macs with an ordinary
+  `nodeSelector` over them:
+
+  | Label | Example |
+  |---|---|
+  | `kubernetes.io/hostname` | `mac-studio` |
+  | `kubernetes.io/os`, `kubernetes.io/arch` | `darwin`, `arm64` |
+  | `skiff.kurpuis.com/macos`, `…/macos-major` | `26.6.2`, `26` |
+  | `skiff.kurpuis.com/model` | `Mac16-5` |
+  | `skiff.kurpuis.com/laptop` | `true` |
+
+  Add your own with `kubectl label node mac-air role=kids`; skiff leaves
+  labels it doesn't own alone. A resource with no `nodeSelector` applies to
+  every Mac.
+- **Status per Mac.** Each resource's `status.nodes` is a list keyed by Mac:
+  phase (`Applied`, `Pending`, `Failed`, `Conflict`, `Disabled`,
+  `RequiresRoot`), the generation it applied, and a message. Each Mac writes
+  only its own entry, with server-side apply, and an admission policy
+  enforces that.
+- **Drift is corrected.** Everything is reapplied every 15 minutes
+  (`resyncMinutes`), and whenever the Mac's labels change. Failures retry
+  with backoff from 15 seconds up to 10 minutes.
+- **Deleting a resource leaves the Mac as it is**, unless the resource sets
+  `removeOnDelete: true`; then skiff undoes it (uninstalls the cask, deletes
+  the file, unloads the service). It remembers what to undo on disk, so this
+  works after a restart too. The same happens when a Mac stops being selected.
+
+## Kinds
+
+All in `skiff.kurpuis.com/v1alpha1`. One example of each is in
+[examples/](examples/).
+
+| Kind | Does |
+|---|---|
+| `HomebrewTap` | `brew tap` |
+| `HomebrewFormula` | install, upgrade or remove a formula |
+| `HomebrewCask` | install, upgrade or remove a cask |
+| `MacAppStoreApp` | install an App Store app with `mas` |
+| `MacDefaults` | set or delete `defaults` keys, for a user or system-wide, then restart apps (Dock, Finder…) |
+| `MacFile` | a file's content (inline, base64, or from a Secret or ConfigMap), mode and owner |
+| `MacLaunchService` | a launchd daemon or per-user agent |
+| `MacScript` | a script run on change, once, or on an interval, with `creates`/`unless` guards |
+| `MacHostname` | computer, local host and host names |
+| `MacTimeZone` | time zone and network time |
+| `MacFirewall` | application firewall, stealth mode, signed-app rules |
+| `MacRemoteAccess` | Remote Login (SSH) and Screen Sharing |
+| `MacPowerSettings` | sleep, display sleep, wake on network, Low Power Mode, per power source |
+| `MacSoftwareUpdate` | automatic check, download and install settings |
+| `MacSSHServer` | sshd: passwords, root login, allowed users and groups, forwarding, banner, trusted user CAs |
+| `MacSSHHostKey` | a fixed sshd host key from a Secret |
+| `MacSSHAuthorizedKeys` | a user's authorized keys: inline, from Secrets, or from GitHub |
+| `MacSSHKey` | a user's key pair, from a Secret or generated on the Mac |
+| `MacSSHConfig` | SSH client Host profiles and options, per user or system-wide |
+| `MacSSHKnownHosts` | pinned host keys and host CAs, per user or system-wide |
+
+Order on each pass: system settings, then taps, packages, App Store apps,
+files, SSH, defaults, launch services, and scripts last, so a script can rely on
+everything else being in place.
+
+The system kinds (`MacHostname` through `MacSoftwareUpdate`) and
+`MacSSHServer` are one per Mac:
+when two select the same Mac, the oldest wins and the other reports
+`Conflict` there.
+
+Homebrew always runs as the user who owns its prefix, never as root.
+`MacDefaults`, `MacScript` and user-scope `MacLaunchService` take a `user`,
+and `$(CONSOLE_USER)` means whoever is logged in at the screen.
+
+## SSH
+
+skiff manages all of a Mac's SSH setup ([examples/ssh.yaml](examples/ssh.yaml)):
+
+- **Server.** `MacSSHServer` writes `/etc/ssh/sshd_config.d/000-skiff.conf`,
+  which sshd reads before macOS's own settings, so it wins. skiff checks the
+  whole config with `sshd -t` and rolls back anything sshd rejects, so a bad
+  value can't lock you out. On macOS, sshd starts for each connection, so a
+  change applies at the next login. The port is fixed at 22: launchd owns
+  the socket. `MacRemoteAccess` turns Remote Login on or off.
+- **Host identity.** `MacSSHHostKey` installs a host key from a Secret, so a
+  reinstalled Mac keeps its fingerprint, and `MacSSHKnownHosts` can pin it
+  on the other Macs ahead of time, or trust a host CA with
+  `@cert-authority`.
+- **Who can log in.** `MacSSHAuthorizedKeys` owns a marked block in the
+  user's `authorized_keys`. Several resources can add to the same file, and
+  keys added by hand stay unless one resource sets `exclusive`. `githubUsers`
+  pulls `github.com/<user>.keys`; if GitHub is unreachable, the keys from the
+  last fetch stay. `trustedUserCAKeys` on the server accepts user
+  certificates instead.
+- **Users' keys.** `MacSSHKey` writes a key pair from a Secret, or generates
+  an ed25519 key on the Mac, once, so the private key never leaves it. The
+  public key shows in the resource's status, ready to paste into GitHub.
+- **Client profiles.** `MacSSHConfig` writes Host blocks to
+  `~/.ssh/config.d/skiff-<name>.conf`, adding one `Include` line at the top
+  of `~/.ssh/config`, or to `/etc/ssh/ssh_config.d/` for everyone. `ssh -G`
+  checks the file first.
+
+skiff never writes through a symlink, so a `~/.ssh/config` symlinked from a
+dotfiles repo makes the resource fail rather than overwrite your repo.
+
+## Install
+
+### The cluster
+
+```sh
+kubectl apply -k deploy/
+```
+
+That's the namespace `mac-system`, the CRDs, RBAC for Macs and for joining,
+and the status admission policy. Argo CD can sync `deploy/` as an app.
+
+The join RBAC binds the k3s default bootstrap group
+(`system:bootstrappers:k3s:default-node-token`) so a k3s bootstrap token can
+request a node certificate, and approves those requests automatically. Edit
+`deploy/rbac/bootstrap.yaml` if your tokens use another group.
+
+For Argo CD health on these resources, add
+[deploy/argocd/health.lua](deploy/argocd/health.lua) to `argocd-cm` for each
+kind (instructions in the file). It is Degraded when a Mac failed a resource
+and Progressing until every reporting Mac has applied its latest generation.
+
+### Each Mac
+
+```sh
+make build                           # bin/skiff, ~29 MB
+k3s token create --ttl 1h            # on the server: a K10… token
+sudo ./bin/skiff join --server https://k3s.home.arpa:6443 --token K10…
+```
+
+`join` gets a client certificate through a CSR, copies itself to
+`/usr/local/bin/skiff`, writes `/etc/skiff/config.yaml`, and starts the
+daemon. Logs are in `/var/log/skiff/skiff.log`. The certificate renews
+itself before it expires. ferry tokens (`F10…`) work too.
+
+A Mac that should read Secrets or ConfigMaps (`MacFile.contentFrom`,
+`MacScript.scriptFrom`) needs a RoleBinding of its own, so each Mac reads
+only what you allow:
+
+```sh
+kubectl -n mac-system create rolebinding skiff-mac-studio-content \
+  --role=skiff-mac-content --user=system:node:mac-studio
+```
+
+`/etc/skiff/config.yaml` also takes `disabledKinds: [MacScript]`, say: the
+Mac's own veto, whatever is in git. Those resources report `Disabled`.
+
+To remove skiff: `sudo skiff uninstall --purge`, then
+`kubectl delete node mac-<host>`. What skiff applied stays.
+
+### Dev mode
+
+Try it without root and without touching the Mac:
+
+```sh
+skiff join --server https://… --token … --dev-root ./devroot
+skiff run --config ./devroot/etc/skiff/config.yaml -v
+```
+
+Every path is under `./devroot`, nothing is installed, user-level changes
+(defaults, user agents, Homebrew) run as you, and anything that needs root
+reports `RequiresRoot` with what it would have done.
+
+## Things to know
+
+- **Quote YAML 1.1 booleans** in `MacDefaults` keys and values: kubectl reads
+  a bare `y`, `n`, `yes`, `no`, `on` or `off` as `true`/`false`.
+- **Remote Login** can only be switched by a process with Full Disk Access.
+  Grant it to `/usr/local/bin/skiff` in System Settings, Privacy & Security.
+- **`MacAppStoreApp`** needs `mas` installed (a `HomebrewFormula` will do)
+  and someone signed in to the App Store.
+- **A label change on a Mac reapplies everything there**, since which
+  resources select it may have changed. Cheap, but not free with many
+  packages.
+- **`MacFile` refuses** `/System`, `/usr` (except `/usr/local`), `/bin`,
+  `/sbin`, `/var/db`, `/Library/Apple` and skiff's own files, and will not
+  write through a symlink.
+- **Who can edit `mac-system` has root on every Mac.** Keep write access
+  there to Argo CD.
+
+## Development
+
+```sh
+make test     # unit tests, including a strict decode of every example
+make crds     # regenerate deploy/crds from api/v1alpha1
+make build
+```
+
+Layout: `api/v1alpha1` (types), `cmd/skiff`, `internal/controller` (watch,
+order, status, ledger), `internal/reconcile` (one reconciler per kind),
+`internal/node` (Node and facts), `internal/bootstrap` (TLS bootstrap and
+renewal), `internal/launchd`, `deploy/`, `examples/`.

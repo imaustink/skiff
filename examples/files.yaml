@@ -1,0 +1,26 @@
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacFile
+metadata: {name: hosts-extra, namespace: mac-system}
+spec:
+  path: /etc/hosts
+  mode: "0644"
+  content: |
+    127.0.0.1  localhost
+    255.255.255.255  broadcasthost
+    ::1  localhost
+    192.168.1.10  nas.home.arpa
+---
+# Content from a Secret. The Mac needs a RoleBinding to read it:
+#   kubectl -n mac-system create rolebinding skiff-mac-<host>-content \
+#     --role=skiff-mac-content --user=system:node:mac-<host>
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacFile
+metadata: {name: netrc, namespace: mac-system}
+spec:
+  path: /Users/alice/.netrc
+  owner: alice
+  group: staff
+  mode: "0600"
+  contentFrom:
+    secretKeyRef: {name: netrc, key: netrc}
+  removeOnDelete: true

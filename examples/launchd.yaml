@@ -1,0 +1,24 @@
+# A root daemon that runs a backup every night at 2:30.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacLaunchService
+metadata: {name: nightly-backup, namespace: mac-system}
+spec:
+  label: com.kurpuis.backup
+  programArguments: [/usr/local/bin/restic-backup]
+  startCalendarInterval:
+    - {hour: 2, minute: 30}
+  standardOutPath: /var/log/backup.log
+  standardErrorPath: /var/log/backup.log
+  removeOnDelete: true
+---
+# An agent for whoever is logged in, kept running.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacLaunchService
+metadata: {name: syncthing, namespace: mac-system}
+spec:
+  label: com.kurpuis.syncthing
+  scope: user
+  user: $(CONSOLE_USER)
+  programArguments: [/opt/homebrew/bin/syncthing, serve, --no-browser]
+  runAtLoad: true
+  keepAlive: true

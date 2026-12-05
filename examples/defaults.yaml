@@ -1,0 +1,34 @@
+# Values are JSON. Quote keys and strings YAML 1.1 reads as booleans
+# (y, n, yes, no, on, off): kubectl turns a bare `y:` into "true".
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacDefaults
+metadata: {name: dock, namespace: mac-system}
+spec:
+  domain: com.apple.dock
+  user: $(CONSOLE_USER)
+  settings:
+    - {key: autohide, value: true}
+    - {key: tilesize, value: 48}
+    - {key: show-recents, value: false}
+  restart: [Dock]
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacDefaults
+metadata: {name: finder, namespace: mac-system}
+spec:
+  domain: com.apple.finder
+  user: $(CONSOLE_USER)
+  settings:
+    - {key: AppleShowAllFiles, value: true}
+    - {key: FXPreferredViewStyle, value: Nlsv}
+  restart: [Finder]
+---
+# System-wide (/Library/Preferences): no user.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacDefaults
+metadata: {name: login-window, namespace: mac-system}
+spec:
+  domain: com.apple.loginwindow
+  settings:
+    - {key: GuestEnabled, value: false}
+    - {key: LoginwindowText, value: "If found, please call 555-0100"}

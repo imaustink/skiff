@@ -1,0 +1,213 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: macdefaults.skiff.kurpuis.com
+spec:
+  group: skiff.kurpuis.com
+  names:
+    categories:
+    - skiff
+    kind: MacDefaults
+    listKind: MacDefaultsList
+    plural: macdefaults
+    shortNames:
+    - macdefaults
+    singular: macdefaults
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.domain
+      name: Domain
+      type: string
+    - jsonPath: .spec.user
+      name: User
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: MacDefaults sets preference keys, as `defaults write` does.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              currentHost:
+                description: CurrentHost writes the per-host domain (defaults -currentHost).
+                type: boolean
+              domain:
+                description: Domain is the preference domain, com.apple.dock, or NSGlobalDomain.
+                minLength: 1
+                type: string
+              nodeSelector:
+                description: |-
+                  NodeSelector picks the Macs this applies to, by Node label. Empty means
+                  every Mac.
+                properties:
+                  matchExpressions:
+                    description: matchExpressions is a list of label selector requirements.
+                      The requirements are ANDed.
+                    items:
+                      description: |-
+                        A label selector requirement is a selector that contains values, a key, and an operator that
+                        relates the key and values.
+                      properties:
+                        key:
+                          description: key is the label key that the selector applies
+                            to.
+                          type: string
+                        operator:
+                          description: |-
+                            operator represents a key's relationship to a set of values.
+                            Valid operators are In, NotIn, Exists and DoesNotExist.
+                          type: string
+                        values:
+                          description: |-
+                            values is an array of string values. If the operator is In or NotIn,
+                            the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                            the values array must be empty. This array is replaced during a strategic
+                            merge patch.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - key
+                      - operator
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                      map is equivalent to an element of matchExpressions, whose key field is "key", the
+                      operator is "In", and the values array contains only "value". The requirements are ANDed.
+                    type: object
+                type: object
+                x-kubernetes-map-type: atomic
+              restart:
+                description: |-
+                  Restart lists processes to `killall` (as the user) after a change, so
+                  it takes effect: Dock, Finder, SystemUIServer.
+                items:
+                  type: string
+                type: array
+              settings:
+                description: 'Settings are the keys to set (or delete, with ensure:
+                  absent).'
+                items:
+                  properties:
+                    ensure:
+                      default: present
+                      description: Ensure absent deletes the key.
+                      enum:
+                      - present
+                      - absent
+                      type: string
+                    key:
+                      type: string
+                    type:
+                      description: Type forces a plist type where JSON is ambiguous.
+                      enum:
+                      - string
+                      - bool
+                      - integer
+                      - real
+                      - date
+                      - data
+                      - array
+                      - dict
+                      type: string
+                    value:
+                      description: |-
+                        Value is any JSON value: string, bool, number, array or object. Whole
+                        numbers are integers unless Type says real.
+                      x-kubernetes-preserve-unknown-fields: true
+                  required:
+                  - key
+                  type: object
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - key
+                x-kubernetes-list-type: map
+              user:
+                description: |-
+                  User whose preferences these are. Empty means the system-wide domain
+                  (/Library/Preferences), which needs root. "$(CONSOLE_USER)" is the user
+                  logged in at the screen.
+                type: string
+            required:
+            - domain
+            - settings
+            type: object
+          status:
+            description: Status is in every kind.
+            properties:
+              nodes:
+                description: Nodes has one entry per Mac the resource applies to.
+                items:
+                  description: NodeStatus is one Mac's report.
+                  properties:
+                    lastTransitionTime:
+                      description: LastTransitionTime is when Phase last changed.
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    name:
+                      description: Name is the Mac's Node name.
+                      type: string
+                    observedGeneration:
+                      description: ObservedGeneration is the generation this report
+                        is for.
+                      format: int64
+                      type: integer
+                    phase:
+                      description: Phase is one Mac's result for one resource.
+                      enum:
+                      - Applied
+                      - Pending
+                      - Failed
+                      - Conflict
+                      - Disabled
+                      - RequiresRoot
+                      type: string
+                  required:
+                  - name
+                  - phase
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

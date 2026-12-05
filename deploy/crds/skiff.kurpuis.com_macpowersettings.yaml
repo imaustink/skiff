@@ -1,0 +1,196 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: macpowersettings.skiff.kurpuis.com
+spec:
+  group: skiff.kurpuis.com
+  names:
+    categories:
+    - skiff
+    kind: MacPowerSettings
+    listKind: MacPowerSettingsList
+    plural: macpowersettings
+    shortNames:
+    - macpower
+    singular: macpowersettings
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          MacPowerSettings sets pmset values, separately on power adapter and on
+          battery.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              ac:
+                description: AC applies on the power adapter (pmset -c).
+                properties:
+                  diskSleepMinutes:
+                    minimum: 0
+                    type: integer
+                  displaySleepMinutes:
+                    minimum: 0
+                    type: integer
+                  lowPowerMode:
+                    description: LowPowerMode (lowpowermode).
+                    type: boolean
+                  powerNap:
+                    type: boolean
+                  restartAfterPowerFailure:
+                    description: RestartAfterPowerFailure (autorestart).
+                    type: boolean
+                  sleepMinutes:
+                    minimum: 0
+                    type: integer
+                  wakeOnNetwork:
+                    description: WakeOnNetwork is "wake for network access" (womp).
+                    type: boolean
+                type: object
+              battery:
+                description: Battery applies on battery (pmset -b). Ignored on Macs
+                  without one.
+                properties:
+                  diskSleepMinutes:
+                    minimum: 0
+                    type: integer
+                  displaySleepMinutes:
+                    minimum: 0
+                    type: integer
+                  lowPowerMode:
+                    description: LowPowerMode (lowpowermode).
+                    type: boolean
+                  powerNap:
+                    type: boolean
+                  restartAfterPowerFailure:
+                    description: RestartAfterPowerFailure (autorestart).
+                    type: boolean
+                  sleepMinutes:
+                    minimum: 0
+                    type: integer
+                  wakeOnNetwork:
+                    description: WakeOnNetwork is "wake for network access" (womp).
+                    type: boolean
+                type: object
+              nodeSelector:
+                description: |-
+                  NodeSelector picks the Macs this applies to, by Node label. Empty means
+                  every Mac.
+                properties:
+                  matchExpressions:
+                    description: matchExpressions is a list of label selector requirements.
+                      The requirements are ANDed.
+                    items:
+                      description: |-
+                        A label selector requirement is a selector that contains values, a key, and an operator that
+                        relates the key and values.
+                      properties:
+                        key:
+                          description: key is the label key that the selector applies
+                            to.
+                          type: string
+                        operator:
+                          description: |-
+                            operator represents a key's relationship to a set of values.
+                            Valid operators are In, NotIn, Exists and DoesNotExist.
+                          type: string
+                        values:
+                          description: |-
+                            values is an array of string values. If the operator is In or NotIn,
+                            the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                            the values array must be empty. This array is replaced during a strategic
+                            merge patch.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - key
+                      - operator
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                      map is equivalent to an element of matchExpressions, whose key field is "key", the
+                      operator is "In", and the values array contains only "value". The requirements are ANDed.
+                    type: object
+                type: object
+                x-kubernetes-map-type: atomic
+            type: object
+          status:
+            description: Status is in every kind.
+            properties:
+              nodes:
+                description: Nodes has one entry per Mac the resource applies to.
+                items:
+                  description: NodeStatus is one Mac's report.
+                  properties:
+                    lastTransitionTime:
+                      description: LastTransitionTime is when Phase last changed.
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    name:
+                      description: Name is the Mac's Node name.
+                      type: string
+                    observedGeneration:
+                      description: ObservedGeneration is the generation this report
+                        is for.
+                      format: int64
+                      type: integer
+                    phase:
+                      description: Phase is one Mac's result for one resource.
+                      enum:
+                      - Applied
+                      - Pending
+                      - Failed
+                      - Conflict
+                      - Disabled
+                      - RequiresRoot
+                      type: string
+                  required:
+                  - name
+                  - phase
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

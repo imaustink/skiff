@@ -1,82 +1,101 @@
 # Managed Macs: plan
 
 Manage the personal Macs (laptops included) from the k3s cluster on the Pis,
-with root on each Mac, through a **Virtual Kubelet** provider.
+with root on each Mac, through **custom resources** that Argo CD syncs from
+git and a small daemon on each Mac reconciles.
 
-Status: design agreed on 2026-12-05. **Phase 0 spike done the same day**
-(results below, code in `spike/`). Phase 1 not started.
+Status:
+- Design agreed on 2026-12-05.
+- Phase 0 spike was done the same day. Its results are below; the code is in
+  git history (`spike/` at c428efe).
+- Phase 1 (this repo) works end to end in dev mode, and in root mode on a real
+  Mac for the package, file, defaults and launchd kinds.
 
 ## Decision and why
 
 | Option | Verdict |
 |---|---|
-| KubeEdge | **No.** The latest release, v1.23.1, pins its own fork of Kubernetes 1.32. That's outside the kubelet version skew allowed against our 1.37 control plane, pods lose any field added after 1.32, and forward-porting means maintaining a fork of a fork. |
+| KubeEdge | **No.** Its latest release, v1.23.1, pins its own fork of Kubernetes 1.32. That is outside the kubelet skew allowed against our 1.37 control plane, and forward-porting means maintaining a fork of a fork. |
 | OpenYurt (YurtHub) | Not needed. It exists to keep nodes working offline, and management doesn't need that (see below). |
-| ferry joining k3s as a full node | Keep it **for workloads** on an always-on Mac (Linux and macOS VM pods). It runs as the user, not root, so it can't do system management. |
-| **Virtual Kubelet provider** | **Chosen for management.** v1.14.1 (2026-10) is built on k8s.io 1.37.3 libraries, with no fork and no version gap. Pure Go, so it builds for macOS as is. It runs as **root** from a launchd daemon. One small binary per Mac, no VMs. |
+| ferry joining k3s as a full node | Keep it **for workloads** on an always-on Mac. It runs as the user, not root, so it can't do system management. |
+| Pods as launchd jobs (the first design) | **Dropped 2026-12-05.** It meant a Virtual Kubelet pod provider, the k3s agent tunnel, kubelet serving certs with a CSR approval per Mac per year, the client CA, kubelet-API auth and a command allowlist. All of that existed only to run pods, and a pod on a Mac is root on that Mac. |
+| **CRDs plus a reconciler on each Mac** | **Chosen.** Argo CD applies resources (`HomebrewCask`, `MacDefaults`, `MacFirewall`…) to `mac-system`. Each Mac's daemon watches them, applies the ones that select it, and reports per Mac in `status.nodes`. Nothing is pushed to the Mac and nothing runs as a pod. |
+
+**Why keep a Node at all, with no pods?** For `kubectl get nodes`,
+NotReady when a lid closes, and labels that resources select on with an
+ordinary `nodeSelector`. skiff runs only Virtual Kubelet's node half
+(v1.14.1, k8s.io v0.37.1 libraries): registration, labels and the lease.
+The Node also gives each Mac a `system:node:mac-<host>` identity that the
+Node authorizer and NodeRestriction already know how to limit, and the
+TLS-bootstrap path k3s already has.
 
 **Why offline doesn't matter:** desired state only changes when someone pushes
 to git, and a Mac can only get that change once it's online. While it's
-offline, the last applied config stays on disk. So the only thing a closed lid
-costs is a NotReady node, and the alert exclusions below handle that.
-
-**The agent workflow pods need 1.37, and they don't run on the Macs.** The
-Macs only need to join the 1.37 cluster to be managed.
+offline, the last applied state stays on disk. A closed lid costs a NotReady
+node and nothing else.
 
 ## Architecture
 
 ```
-Pis (k3s 1.37, Argo CD)                     each Mac
-┌───────────────────────────┐  Mac dials   ┌──────────────────────────────┐
-│ Node mac-<host> (VK)      │◄─────────────│ skiff (root, launchd)        │
-│ ns mac-system             │ :6443 leases,│  VK provider: pod → launchd  │
-│  DaemonSet mac-reconcile  │  pod status, │  allowlist /etc/skiff/       │
-│ VAP: only mac-system pods │  k3s tunnel  │  logs: /var/log/skiff/       │
-│  may land on mac-* nodes  │─────────────►│  kubelet API on loopback     │
-└───────────────────────────┘ logs, inside └──────────────────────────────┘
-                              the tunnel
+Pis (k3s 1.37, Argo CD)                       each Mac
+┌─────────────────────────────┐  Mac dials   ┌───────────────────────────────┐
+│ CRDs skiff.kurpuis.com/*    │◄─────────────│ skiff run (root, launchd)     │
+│ ns mac-system: resources    │ :6443 watch, │  node: Node, labels, lease    │
+│ Node mac-<host> (pods: 0,   │ status SSA,  │  controller: watch, order,    │
+│   NoSchedule taint)         │ lease        │   apply, report, ledger       │
+│ VAP skiff-status-owner      │              │  /etc/skiff /var/lib/skiff    │
+└─────────────────────────────┘              │  /var/log/skiff               │
+                                             └───────────────────────────────┘
 ```
 
-- Node name: `mac-<hostname>`. Labels: `kubernetes.io/os=darwin`,
-  `kubernetes.io/arch=arm64`, `skiff.kurpuis.com/managed=true`. Taint:
-  `skiff.kurpuis.com/managed=true:NoSchedule`.
-- Setting `os=darwin` keeps `kured`, `metallb-speaker` and
-  `kps-prometheus-node-exporter` off (they select `os=linux`). The taint keeps
-  off `longhorn-*` and `node-ssh-agent` (no selector), **unless they tolerate
-  every taint. Check their tolerations.**
-- **Changed by Phase 0:** every connection is the Mac dialing out to
-  `:6443`. skiff opens the k3s agent tunnel (`/v1-k3s/connect`), and the
-  API server reaches the kubelet port through it. Nothing has to reach the Mac,
-  so the InternalIP needn't be routable. It only has to match the IP SAN in
-  the serving cert, since k3s verifies that cert. The Mac still needs a route
-  to the API server when it's away from home.
+- Every connection is the Mac dialing out to `:6443`. No kubelet port, no
+  tunnel, no serving cert. The InternalIP is informational.
+- Node `mac-<hostname>`. Labels: `kubernetes.io/{hostname,os=darwin,arch}`,
+  `skiff.kurpuis.com/managed=true`, and facts: `…/macos`, `…/macos-major`,
+  `…/model`, `…/laptop`. Annotation `…/serial`. Taint
+  `skiff.kurpuis.com/managed=true:NoSchedule`. `os=darwin` keeps the
+  `os=linux` DaemonSets off; the taint keeps off the ones with no selector
+  (Q6). A pod that lands anyway is never run.
+- **Status.** `status.nodes` is a `listType=map` keyed by `name`. Each Mac
+  writes only its own entry by server-side apply, field manager
+  `skiff-<node>`. The `skiff-status-owner` ValidatingAdmissionPolicy denies a
+  `system:node:*` user any status update that changes another entry.
+- **Access.** ClusterRole `skiff-mac` (bound to `system:nodes`): read every
+  skiff kind, update their status. Secrets and ConfigMaps only through a
+  per-Mac RoleBinding to `skiff-mac-content` in `mac-system`.
+- **Controller.** Dynamic informers on each kind in one namespace, one
+  worker. Order: system kinds, taps, formulae/casks, App Store, files,
+  defaults, launch services, scripts. Backoff 15 s to 10 min. Full resync
+  every 15 min and on any change of the Node's labels. One-per-Mac kinds:
+  the oldest resource wins, the others report `Conflict`.
+- **Ledger** (`/var/lib/skiff/ledger.json`): per resource, the undo record
+  for `removeOnDelete` and reconciler state (a script's last hash and run).
+  Deleting a resource, or a Mac no longer matching it, runs the undo if
+  `removeOnDelete` is set, and otherwise leaves the Mac as it is.
+- **Local veto.** `disabledKinds` in `/etc/skiff/config.yaml`. Those report
+  `Disabled`.
+- **Dev mode** (`--dev-root DIR`): unprivileged, every path under DIR,
+  root-only changes report `RequiresRoot` with what they would do. This is
+  how Phase 1 was tested.
 
 ## Work, in order
 
-### Phase 0: spike on a disposable cluster (done, `spike/`)
+### Phase 0: spike on a disposable cluster (done)
 
-Don't touch the live cluster yet. Run
-`ferry -p mac-spike up --disposable` (1.37), then afterwards
-`ferry -p mac-spike down --purge` and `ferry profile rm mac-spike`.
+Run on a disposable ferry 1.37.0 cluster, then on a throwaway k3s
+v1.37.3+k3s1 control plane. The live cluster was not touched. It was built
+for the pod design. **What still applies to the CRD design:** TLS bootstrap
+from K10 and F10 tokens (item 8), lease and NotReady behaviour, VK's
+`kubernetes.io/role` label being refused (3), and size. **What no longer
+applies:** the placement VAP, the tunnel (5), serving certs (6) and the
+client CA (7). skiff serves nothing.
 
-1. Build a VK node with a mock provider for `darwin/arm64` and register it.
-2. Check that lease renewal, NotReady after the lid closes, recovery after it
-   opens, and `kubectl logs` through `:10250` all work.
-3. Get its client cert through the CSR flow. ~~ferry's `join` already does
-   bootstrap-token TLS bootstrap, so reuse that code.~~ It doesn't, in Go:
-   `join` hands bootstrap to the real kubelet (`--bootstrap-kubeconfig`). Only
-   the server half is reusable (`ferry token create`: token Secret, RBAC,
-   cluster-info). The client half is now `spike/bootstrap.go`.
-
-Then repeat against k3s, with a node approved by hand, and answer the open
-k3s questions below.
-
-#### Phase 0 results (2026-12-05)
+#### Phase 0 results (2026-12-05), as recorded
 
 Run on a disposable ferry 1.37.0 cluster, then on a throwaway k3s
 v1.37.3+k3s1 control plane (`server --disable-agent`, egress mode `agent`)
 running as a pod inside it. Both are gone now. The live cluster was not
-touched. Code: `spike/` (`go build`; flags in `main.go`).
+touched. Code: `spike/` at c428efe.
 
 What works:
 
@@ -140,177 +159,109 @@ What changes in the plan:
 10. VK v1.14.1 resolves to k8s.io **v0.37.1** libraries here, not 1.37.3.
     That's within skew and not a problem.
 
-### Phase 1: the `skiff` provider (this repo, standalone)
+### Phase 1: skiff (this repo, done except root testing)
 
-Interface to implement (check it against VK v1.14.1, in
-`node.PodLifecycleHandler` and `nodeutil`):
-
-```go
-// node.PodLifecycleHandler
-CreatePod(ctx context.Context, pod *corev1.Pod) error
-UpdatePod(ctx context.Context, pod *corev1.Pod) error
-DeletePod(ctx context.Context, pod *corev1.Pod) error
-GetPod(ctx context.Context, namespace, name string) (*corev1.Pod, error)
-GetPodStatus(ctx context.Context, namespace, name string) (*corev1.PodStatus, error)
-GetPods(ctx context.Context) ([]*corev1.Pod, error)
-// node.PodNotifier (async status, preferred over polling)
-NotifyPods(ctx context.Context, cb func(*corev1.Pod))
-// api: logs only in v1
-GetContainerLogs(ctx, namespace, pod, container string, opts api.ContainerLogOpts) (io.ReadCloser, error)
-```
-
-How each piece maps:
-
-| Pod | macOS |
-|---|---|
-| container | a launchd daemon `/Library/LaunchDaemons/dev.skiff.<ns>.<pod>.<ctr>.plist` |
-| `command[0]` | must be an **absolute path listed in `/etc/skiff/allow.yaml`** (root-owned, local, never sent from the cluster). `image` is ignored; require `image: skiff` as a marker |
-| `args`, `env` | ProgramArguments, EnvironmentVariables. Resolve `valueFrom` ConfigMap or Secret through the client |
-| `restartPolicy: Always` | `KeepAlive=true` |
-| `OnFailure` / `Never` | run once and report the exit code as `Terminated` |
-| ConfigMap and Secret volumes | written to `/var/lib/skiff/pods/<uid>/<vol>/`, mode 0700 |
-| status | `launchctl print system/<label>` (PID, last exit status) |
-| logs | `StandardOutPath`/`StandardErrorPath` under `/var/log/skiff/` |
-| exec, attach, port-forward | **not implemented in v1.** A root shell from the cluster isn't worth having |
-| probes | skip in v1, Running means the PID is alive |
-
-Checks the provider enforces itself, as a second layer behind the admission
-policy:
-- refuse any pod outside the `mac-system` namespace, and mark it `Failed`
-  with reason `NotAllowed`;
-- refuse any `command[0]` not in the allowlist;
-- ignore ephemeral containers.
-
-Packaging: `skiff join --server … --token …` installs a launchd daemon
-(root) and does the TLS bootstrap. `skiff uninstall` removes the daemon
-and every plist it created. It is a single binary with no other install,
-and it should stay small
-(laptops).
+- [x] `skiff join` (TLS bootstrap, config, binary copy, LaunchDaemon),
+  `run`, `uninstall [--purge]`, `version`. Cert renewal below 30% of its
+  lifetime, then exit for launchd to restart.
+- [x] Node registration with fact labels, pods 0, taint.
+- [x] 20 CRDs, one per thing managed (see README). Generated with
+  controller-gen v0.23.0 (`make crds`).
+- [x] Controller: informers, ordering, backoff, resync, conflicts, ledger,
+  per-Mac status by SSA.
+- [x] Reconcilers for every kind.
+- [x] SSH, all of it (2026-12-05): `MacSSHServer` (sshd drop-in, checked by
+  `sshd -t` and rolled back if rejected), `MacSSHHostKey`,
+  `MacSSHAuthorizedKeys` (marked blocks, Secrets, GitHub with a cache,
+  `exclusive`), `MacSSHKey` (from a Secret, or generated on the Mac),
+  `MacSSHConfig` (user `config.d` plus an Include, or system), and
+  `MacSSHKnownHosts`. Tested in dev mode against a cluster: every kind
+  applied; drift corrected; undo; conflict hand-over. Rendered sshd config
+  accepted by the real `sshd -t`.
+- [x] `deploy/`: namespace, CRDs, RBAC (Macs, content Role, bootstrap and
+  auto-approval), status VAP, Argo CD health Lua. `kubectl apply -k deploy/`.
+- [x] e2e in dev mode on a disposable ferry 1.37 cluster, as a real
+  `system:node:` identity: every kind reports; edits reapply; drift is
+  corrected; `removeOnDelete` undoes (file, launch agent) and is skipped
+  without it; label reselection and conflicts work; the status VAP refuses a
+  forged entry, SSA under another Mac's manager, and deleting another entry,
+  and allows the Mac's own entry and an admin; a restart keeps the ledger (no
+  script rerun).
+- [x] **Root mode on a real Mac** (2026-12-05, MacBook Pro Mac16,5, macOS
+  26.6.2, disposable ferry cluster, F10 token): `sudo skiff join` (CSR
+  auto-approved, LaunchDaemon running as root); Homebrew install and
+  `removeOnDelete` uninstall, run as the prefix owner; system-wide
+  `defaults`; a root:wheel 0640 file and its removal; a LaunchDaemon loaded,
+  run, then unloaded and removed; time zone; a restart re-checking without
+  rewriting. Found and fixed: the own-label guard refused
+  `com.kurpuis.skiff-test` (now only `com.kurpuis.skiff` and
+  `com.kurpuis.skiff.*`).
+- [ ] Root mode, still untested: `MacHostname`, `MacFirewall`,
+  `MacPowerSettings`, `MacRemoteAccess` (Full Disk Access), the SSH kinds
+  (the `sshd -t` check and rollback only run as root),
+  `MacSoftwareUpdate`, `MacAppStoreApp`, user-scope `MacLaunchService` and
+  `MacDefaults` for the console user, certificate renewal.
+- Size: 29 MB stripped, down from 54 MB in the spike (no pod controller,
+  tunnel or kubelet auth).
 
 ### Phase 2: balsa component `managed-macs` (off by default, generic)
 
-- Namespace `mac-system`. Keep
-  `argocd.argoproj.io/sync-options: Prune=false,Delete=false` off it, since it
-  holds no data.
-- Admission policies, which are the security boundary. A pod that can land on
-  a Mac node gets root on that Mac. A taint isn't enough on its own, because
-  anyone can add a toleration.
-
-```yaml
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: managed-macs-placement
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: ["v1"]
-        operations: ["CREATE"]
-        resources: ["pods", "pods/binding"]
-  variables:
-    # pods: set nodeName directly (bypasses the scheduler and taints)
-    # pods/binding: what the scheduler sends. Catches tolerate-everything pods
-    # has(): subResource is absent (not '') on a plain pod create. Without it
-    # the variable errors, failurePolicy Fail denies every pod create in
-    # every namespace but mac-system (CEL's || swallows the error there).
-    # Found in the Phase 0 spike.
-    - name: target
-      expression: >-
-        has(request.subResource) && request.subResource == 'binding'
-          ? object.target.name
-          : (has(object.spec.nodeName) ? object.spec.nodeName : '')
-  validations:
-    - expression: >-
-        !variables.target.startsWith('mac-') || request.namespace == 'mac-system'
-      message: "only pods in mac-system may run on mac-* nodes (they get root on the Mac)"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: managed-macs-placement
-spec:
-  policyName: managed-macs-placement
-  validationActions: [Deny]
-```
-
-  Checked in Phase 0: the CEL `object` for `pods/binding` is the Binding, and
-  `target.name` works. The node prefix and namespace should be values.
-- RBAC: only Argo CD writes to `mac-system`. Nobody gets `pods/exec` there
-  (the provider doesn't implement it anyway).
-- Values option `excludeNodes`, or a shared node selector or affinity, so
-  balsa's DaemonSets (Longhorn, node-exporter, …) stay off non-Linux and
-  managed-Mac nodes.
+- Ship `deploy/` from this repo: CRDs, namespace, RBAC, the status VAP.
+  Values: the bootstrap group, the namespace.
+- The bootstrap RBAC is required (Q4: k3s ships none, so a bootstrap token
+  can't even create a CSR). Prefer a dedicated group, if
+  `k3s token create --groups` takes one, so ordinary k3s tokens don't get it.
+- RBAC: only Argo CD writes to `mac-system`. Whoever can write there has
+  root on every Mac.
 - Alerts: keep `KubeNodeNotReady`/`KubeNodeUnreachable` quiet for nodes
-  labelled `skiff.kurpuis.com/managed=true`. Optionally add an alert for "Mac hasn't
-  reported in N days".
-- **Required, not optional** (Q4: k3s ships none, so a bootstrap token
-  can't even create a CSR): bind `system:node-bootstrapper` and
-  `…:certificatesigningrequests:nodeclient` to the bootstrap group, and
-  `…:selfnodeclient` to `system:nodes`. `k3s token create` puts tokens in
-  `system:bootstrappers:k3s:default-node-token`. Prefer a dedicated group,
-  if `k3s token create --groups` takes one, so ordinary k3s tokens don't get
-  this.
-- Something for kubelet-serving CSRs (results item 6) and for the client CA
-  (item 7).
+  labelled `skiff.kurpuis.com/managed=true`. Optionally alert on a Mac not
+  seen for N days, and on resources with a `Failed` entry.
+- Argo CD health for the skiff kinds (`deploy/argocd/health.lua`).
 
 Run `tools/check-balsa` before the PR. Nothing from this cluster goes into
 balsa.
 
-### Phase 3: this repo
+### Phase 3: this repo's Mac config
 
 - Bump balsa and turn on `managed-macs` in `balsa/cluster.d/`.
-- An app file for the `mac-reconcile` DaemonSet: `nodeSelector:
-  skiff.kurpuis.com/managed=true`, toleration for the taint, in `mac-system`. It runs an
-  allowlisted reconcile script that pulls the Mac config from git every N
-  minutes and applies it. DaemonSet pods tolerate `unreachable`/`not-ready`
-  automatically, so a closed lid evicts nothing.
-- The Mac config itself (see open questions for where it lives).
-- A route from each Mac to the API server when it is away from home (Q5). No route from the Pis to the Macs is needed (Phase 0).
-- A README for the component, and docs/architecture.md.
+- An Argo CD app for the Mac resources themselves (Q2), from `examples/` as a
+  start.
+- A per-Mac content RoleBinding for each Mac that reads Secrets.
+- A route from each Mac to the API server when it's away from home (Q5).
 
 ### Phase 4: roll out
 
-A desktop Mac or Mac mini first, then the laptops one at a time. The client
-CSR approves itself once the Phase 2 RBAC is in. The **serving** CSR needs a
-manual approval for each Mac, and again every year at renewal, unless an
-approver is shipped. Record it under
-docs/disaster-recovery.md "still by hand".
+A desktop Mac or Mac mini first, then the laptops one at a time:
+`k3s token create --ttl 1h`, `sudo skiff join …`, grant Full Disk Access if
+Remote Login is managed. The client CSR approves itself with the Phase 2 RBAC.
+Nothing to approve by hand afterwards.
 
 ## Open questions
 
-1. **nix-darwin, or Homebrew bundle plus `defaults`?** This decides what
-   the reconcile script runs and what goes in the allowlist.
-2. **Where does the Mac config live?** A `macs/` folder here, or its own
-   private repo.
-3. ~~k3s `egress-selector-mode`~~ **Answered:** in agent/pod/cluster mode, k3s
-   sends kubelet-port traffic through the agent tunnel and refuses it if the
-   node has none (`pkg/daemons/control/tunnel.go`, `dialBackend`; seen as a
-   502 in the spike). `disabled` would dial directly, but for every node.
-   Instead, skiff opens the tunnel itself. Any `system:node:*`
-   identity may.
-4. ~~Does k3s auto-approve~~ **Answered:** no. k3s agents get certs from the
-   supervisor, not CSRs, so no bootstrap RBAC ships. Add it (Phase 2). Yes,
-   it checks serving certs. See results item 6.
-5. **Tailscale or a VPN we already have** for the Macs when they're away from
-   home? Now outbound only: the Mac needs to reach `:6443`, and nothing
-   needs to reach the Mac.
-6. ~~Do Longhorn and node-ssh-agent tolerate every taint?~~ **Answered from the
-   manifests:** no. `node-ssh-agent` (homelab `bastion/manifests/agent.yaml`)
-   tolerates only the control-plane taint. homelab's Longhorn values set no
-   tolerations, and the chart defaults to none. Confirm on the live cluster
-   with `kubectl get ds -A -o
-   custom-columns=NS:.metadata.namespace,N:.metadata.name,T:.spec.template.spec.tolerations`.
-7. ~~Does the provider live in the ferry repo?~~ **Decided 2026-12-05:** no.
-   skiff is its own project (this repo), one small binary on Virtual Kubelet,
-   with no dependency on ferry. ferry only shows up as an optional,
-   separate workload node on the same Mac.
+1. ~~nix-darwin, or Homebrew bundle plus `defaults`?~~ **Decided:** neither as
+   a dependency. skiff's own kinds cover Homebrew, `defaults`, files, launchd
+   and scripts, with status per resource. nix-darwin could still be driven
+   with a `MacScript`.
+2. **Where does the Mac config live?** A `macs/` folder in the cluster repo,
+   or its own private repo.
+3. ~~k3s `egress-selector-mode`~~ Moot: skiff serves nothing.
+4. ~~Does k3s auto-approve~~ **Answered:** no, add the bootstrap RBAC
+   (Phase 2).
+5. **Tailscale, or a VPN we already have**, for the Macs when they're away?
+   Outbound only: the Mac needs to reach `:6443`.
+6. ~~Do Longhorn and node-ssh-agent tolerate every taint?~~ **Answered:** no.
+   And with pods 0 and nothing to run them, a pod that lands anyway stays
+   Pending harmlessly.
+7. ~~Does the provider live in the ferry repo?~~ **Decided:** no. skiff is
+   its own project with no dependency on ferry.
+8. **More kinds?** Candidates: login items, `sudoers.d` drop-ins, Rosetta,
+   `nvram`, printers, users and groups (`dscl`), Time Machine destinations.
 
 ## Not in scope
 
 - What only MDM can do (FileVault escrow, remote wipe, configuration
-  profiles). Pair it with NanoMDM or Fleet later if wanted.
+  profiles, TCC grants such as Full Disk Access). Pair it with NanoMDM or
+  Fleet later if wanted.
 - Workloads on the Macs. That's ferry joining k3s, tracked separately. A Mac
-  can be both: two Node objects, `mac-<host>` (VK, management) and its ferry
-  node (workloads).
+  can be both: `mac-<host>` (skiff, management) and its ferry node
+  (workloads).

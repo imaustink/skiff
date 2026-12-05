@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - skiff.kurpuis.com_homebrewcasks.yaml
+  - skiff.kurpuis.com_homebrewformulas.yaml
+  - skiff.kurpuis.com_homebrewtaps.yaml
+  - skiff.kurpuis.com_macappstoreapps.yaml
+  - skiff.kurpuis.com_macdefaults.yaml
+  - skiff.kurpuis.com_macfiles.yaml
+  - skiff.kurpuis.com_macfirewalls.yaml
+  - skiff.kurpuis.com_machostnames.yaml
+  - skiff.kurpuis.com_maclaunchservices.yaml
+  - skiff.kurpuis.com_macpowersettings.yaml
+  - skiff.kurpuis.com_macremoteaccesses.yaml
+  - skiff.kurpuis.com_macscripts.yaml
+  - skiff.kurpuis.com_macsoftwareupdates.yaml
+  - skiff.kurpuis.com_macsshauthorizedkeys.yaml
+  - skiff.kurpuis.com_macsshconfigs.yaml
+  - skiff.kurpuis.com_macsshhostkeys.yaml
+  - skiff.kurpuis.com_macsshkeys.yaml
+  - skiff.kurpuis.com_macsshknownhosts.yaml
+  - skiff.kurpuis.com_macsshservers.yaml
+  - skiff.kurpuis.com_mactimezones.yaml
