@@ -14,7 +14,7 @@ import (
 // TestMacRBAC: every kind is readable by Macs and its status writable, so a
 // new kind can't ship with Macs unable to see it.
 func TestMacRBAC(t *testing.T) {
-	b, err := os.ReadFile("rbac/macs.yaml")
+	b, err := os.ReadFile("access/macs.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

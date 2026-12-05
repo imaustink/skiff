@@ -1,6 +1,6 @@
 // Package bootstrap gets skiff a node identity the way a kubelet does, without
 // a kubelet: a bootstrap token buys a CSR for system:node:<name>, which the
-// cluster auto-approves (deploy/rbac), and the node renews its own
+// cluster auto-approves (deploy/bootstrap), and the node renews its own
 // certificate before it expires.
 package bootstrap
 

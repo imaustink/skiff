@@ -8,7 +8,7 @@
 # RoleBinding below.
 #
 # A Mac can only write its own entry in status.nodes: see
-# ../policy/status-owner.yaml.
+# status-owner.yaml.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

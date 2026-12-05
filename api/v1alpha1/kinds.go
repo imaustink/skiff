@@ -189,7 +189,7 @@ type MacFileSpec struct {
 	// +optional
 	ContentBase64 *string `json:"contentBase64,omitempty"`
 	// ContentFrom reads the content from a Secret or ConfigMap key. Reading a
-	// Secret needs a RoleBinding for this Mac (deploy/rbac).
+	// Secret needs a RoleBinding for this Mac (deploy/access).
 	// +optional
 	ContentFrom *ContentSource `json:"contentFrom,omitempty"`
 	// Mode in octal, "0644" by default.

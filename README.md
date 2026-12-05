@@ -148,12 +148,16 @@ kubectl apply -k deploy/
 ```
 
 That's the namespace `mac-system`, the CRDs, RBAC for Macs and for joining,
-and the status admission policy. Argo CD can sync `deploy/` as an app.
+and the status admission policy. Argo CD can sync `deploy/` as an app, or
+its parts on their own: `deploy/crds`, `deploy/access` (namespace, Mac RBAC,
+status policy) and `deploy/bootstrap` (joining with a k3s token). The
+[balsa](https://github.com/imaustink/balsa) `managed-macs` component deploys
+the first two from this repo and makes the third configurable.
 
 The join RBAC binds the k3s default bootstrap group
 (`system:bootstrappers:k3s:default-node-token`) so a k3s bootstrap token can
 request a node certificate, and approves those requests automatically. Edit
-`deploy/rbac/bootstrap.yaml` if your tokens use another group.
+`deploy/bootstrap/k3s.yaml` if your tokens use another group.
 
 For Argo CD health on these resources, add
 [deploy/argocd/health.lua](deploy/argocd/health.lua) to `argocd-cm` for each
