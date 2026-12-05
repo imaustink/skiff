@@ -206,6 +206,14 @@ What changes in the plan:
 
 ### Phase 2: balsa component `managed-macs` (off by default, generic)
 
+**In review: imaustink/balsa#79 (v0.31.0).** Apps `skiff-crds` and
+`skiff-access` from this repo's `deploy/crds` and `deploy/access`, plus a
+chart: bootstrap groups and auto-approve/renew, `secretReaders` (per-Mac
+RoleBindings), and the node alerts with Macs left out (monitoring disables
+kube-prometheus-stack's two) plus `MacNotSeen`. With it on, Argo CD gets
+the health check for every skiff kind. The plan as first written:
+
+
 - Ship `deploy/` from this repo: CRDs, namespace, RBAC, the status VAP.
   Values: the bootstrap group, the namespace.
 - The bootstrap RBAC is required (Q4: k3s ships none, so a bootstrap token
@@ -222,6 +230,12 @@ Run `tools/check-balsa` before the PR. Nothing from this cluster goes into
 balsa.
 
 ### Phase 3: this repo's Mac config
+
+**In review: imaustink/homelab#359.** It bumps balsa, turns the component
+on, and adds the `macs` tenant app, starting with the homelab hosts as
+system-wide SSH profiles on the admin Mac. Merge order: skiff#1, balsa#79,
+then homelab#359.
+
 
 - Bump balsa and turn on `managed-macs` in `balsa/cluster.d/`.
 - An Argo CD app for the Mac resources themselves (Q2), from `examples/` as a
