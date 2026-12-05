@@ -1,0 +1,19 @@
+# Runs again whenever the script (or env, user, ...) changes.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacScript
+metadata: {name: rosetta, namespace: mac-system}
+spec:
+  creates: /Library/Apple/usr/libexec/oah/libRosettaRuntime
+  script: |
+    softwareupdate --install-rosetta --agree-to-license
+---
+# Every hour, as the console user.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacScript
+metadata: {name: brew-cleanup, namespace: mac-system}
+spec:
+  run: interval
+  interval: 24h
+  user: $(CONSOLE_USER)
+  script: |
+    /opt/homebrew/bin/brew cleanup --prune=30

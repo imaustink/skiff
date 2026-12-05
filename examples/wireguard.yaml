@@ -1,0 +1,30 @@
+# A WireGuard tunnel home, on one Mac. skiff makes the Mac's key on the Mac,
+# once, and shows the public key in the resource's status; add it as a peer
+# on the server (a UniFi gateway, say), and the tunnel comes up.
+#
+# wg-quick comes from wireguard-tools:
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewFormula
+metadata: {name: wireguard-tools, namespace: mac-system}
+spec:
+  name: wireguard-tools
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacWireGuard
+metadata: {name: mac-air-home, namespace: mac-system}
+spec:
+  nodeSelector:
+    matchLabels: {kubernetes.io/hostname: mac-air}
+  name: home                    # the tunnel: /etc/wireguard/home.conf
+  addresses: [192.168.3.10/32]  # this Mac's address in the tunnel
+  peers:
+    - publicKey: hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=  # the server's
+      endpoint: vpn.example.com:51820
+      # Only the home networks go through the tunnel; everything else
+      # stays on the local connection.
+      allowedIPs: [192.168.4.0/24, 192.168.0.0/24]
+      persistentKeepaliveSeconds: 25
+      # Optional, for post-quantum hedging: `wg genpsk`, in a Secret.
+      # presharedKeyFrom:
+      #   secretKeyRef: {name: wg-psk-mac-air, key: psk}
+  removeOnDelete: true

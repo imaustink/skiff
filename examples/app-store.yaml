@@ -1,0 +1,6 @@
+# Needs mas (examples/homebrew.yaml) and a console user signed in to the App Store.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacAppStoreApp
+metadata: {name: xcode, namespace: mac-system}
+spec:
+  appID: 497799835

@@ -1,0 +1,36 @@
+# Homebrew runs as the user who owns its prefix (/opt/homebrew), never root.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewTap
+metadata: {name: hashicorp, namespace: mac-system}
+spec:
+  name: hashicorp/tap
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewFormula
+metadata: {name: terraform, namespace: mac-system}
+spec:
+  name: hashicorp/tap/terraform   # waits for the tap above
+  upgrade: true                   # keep it on the latest version
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewFormula
+metadata: {name: mas, namespace: mac-system}
+spec:
+  name: mas                       # needed by MacAppStoreApp
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewCask
+metadata: {name: firefox, namespace: mac-system}
+spec:
+  name: firefox
+  removeOnDelete: true            # uninstall it when this resource is deleted
+---
+# Not on the laptops.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewCask
+metadata: {name: no-steam-on-laptops, namespace: mac-system}
+spec:
+  nodeSelector:
+    matchLabels: {skiff.kurpuis.com/laptop: "true"}
+  name: steam
+  ensure: absent

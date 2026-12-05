@@ -1,0 +1,93 @@
+# What every Mac may do with skiff's resources: read them, and write status.
+#
+# Bound to system:nodes because a Mac's identity is a node certificate
+# (system:node:<name>, group system:nodes), and kube-controller-manager only
+# signs node client certificates with exactly that group. That means the
+# cluster's other nodes can read these resources too. They hold config, not
+# secrets: Secret content comes through contentFrom, which needs the per-Mac
+# RoleBinding below.
+#
+# A Mac can only write its own entry in status.nodes: see
+# status-owner.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: skiff-mac
+rules:
+  - apiGroups: ["skiff.kurpuis.com"]
+    resources:
+      - machostnames
+      - mactimezones
+      - macpowersettings
+      - macsoftwareupdates
+      - macfirewalls
+      - macremoteaccesses
+      - homebrewtaps
+      - homebrewformulas
+      - homebrewcasks
+      - macappstoreapps
+      - macfiles
+      - macdefaults
+      - maclaunchservices
+      - macscripts
+      - macsshhostkeys
+      - macsshservers
+      - macsshkeys
+      - macsshauthorizedkeys
+      - macsshknownhosts
+      - macsshconfigs
+      - macwireguards
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["skiff.kurpuis.com"]
+    resources:
+      - machostnames/status
+      - mactimezones/status
+      - macpowersettings/status
+      - macsoftwareupdates/status
+      - macfirewalls/status
+      - macremoteaccesses/status
+      - homebrewtaps/status
+      - homebrewformulas/status
+      - homebrewcasks/status
+      - macappstoreapps/status
+      - macfiles/status
+      - macdefaults/status
+      - maclaunchservices/status
+      - macscripts/status
+      - macsshhostkeys/status
+      - macsshservers/status
+      - macsshkeys/status
+      - macsshauthorizedkeys/status
+      - macsshknownhosts/status
+      - macsshconfigs/status
+      - macwireguards/status
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: skiff-mac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: skiff-mac
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:nodes
+---
+# Reading Secrets and ConfigMaps for contentFrom / scriptFrom. Not bound to
+# anyone here: give each Mac its own binding, so other nodes cannot read
+# mac-system Secrets:
+#
+#   kubectl -n mac-system create rolebinding skiff-mac-<host>-content \
+#     --role=skiff-mac-content --user=system:node:mac-<host>
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: skiff-mac-content
+  namespace: mac-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get"]

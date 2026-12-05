@@ -1,0 +1,103 @@
+# SSH, all of it: the server, host keys, who may log in, users' key pairs,
+# client profiles and known hosts. Turn Remote Login itself on with
+# MacRemoteAccess (examples/system.yaml).
+
+# Keys only, no root, a banner. One per Mac.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHServer
+metadata: {name: sshd, namespace: mac-system}
+spec:
+  passwordAuthentication: false
+  kbdInteractiveAuthentication: false
+  permitRootLogin: "no"
+  allowGroups: [admin]
+  maxAuthTries: 3
+  clientAliveIntervalSeconds: 60
+  banner: |
+    Authorized use only.
+  # Users with a certificate from this CA log in without authorized_keys.
+  trustedUserCAKeys:
+    - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTtmtjNn714W98bsD5O66xcaPirHsrhSApvhrWC7kMR home-user-ca
+  removeOnDelete: true
+---
+# A fixed host identity for one Mac, from a Secret:
+#   ssh-keygen -t ed25519 -N '' -f host_key
+#   kubectl -n mac-system create secret generic ssh-host-mac-studio --from-file=key=host_key
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHHostKey
+metadata: {name: mac-studio, namespace: mac-system}
+spec:
+  nodeSelector:
+    matchLabels: {kubernetes.io/hostname: mac-studio}
+  privateKeyFrom:
+    secretKeyRef: {name: ssh-host-mac-studio, key: key}
+---
+# Who may log in as alice. exclusive drops keys added by hand.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHAuthorizedKeys
+metadata: {name: alice, namespace: mac-system}
+spec:
+  user: alice
+  keys:
+    - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTtmtjNn714W98bsD5O66xcaPirHsrhSApvhrWC7kMR alice@laptop
+    - from="192.168.1.0/24" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTtmtjNn714W98bsD5O66xcaPirHsrhSApvhrWC7kMR backup
+  githubUsers: [octocat]
+  exclusive: true
+---
+# A key pair made on each Mac. Its public key is in status.nodes[].message.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHKey
+metadata: {name: console-user-key, namespace: mac-system}
+spec:
+  user: $(CONSOLE_USER)
+  generate: true
+---
+# A deploy key from a Secret.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHKey
+metadata: {name: alice-deploy, namespace: mac-system}
+spec:
+  user: alice
+  name: id_deploy
+  privateKeyFrom:
+    secretKeyRef: {name: alice-deploy-key, key: id_ed25519}
+  removeOnDelete: true
+---
+# Host profiles for alice: ~/.ssh/config.d/skiff-alice-hosts.conf.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHConfig
+metadata: {name: alice-hosts, namespace: mac-system}
+spec:
+  user: alice
+  hosts:
+    - host: nas
+      hostName: nas.home.arpa
+      user: admin
+      identityFile: ~/.ssh/id_deploy
+      identitiesOnly: true
+    - host: "*.home.arpa"
+      proxyJump: bastion.home.arpa
+    - host: "*"
+      options:
+        ServerAliveInterval: "30"
+        UseKeychain: "yes"
+        AddKeysToAgent: "yes"
+  removeOnDelete: true
+---
+# For everyone: /etc/ssh/ssh_config.d/050-skiff-everyone.conf.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHConfig
+metadata: {name: everyone, namespace: mac-system}
+spec:
+  hosts:
+    - host: github.com
+      user: git
+---
+# Pinned host keys, for everyone, and trust in the home host CA.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSSHKnownHosts
+metadata: {name: home, namespace: mac-system}
+spec:
+  entries:
+    - github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+    - "@cert-authority *.home.arpa ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTtmtjNn714W98bsD5O66xcaPirHsrhSApvhrWC7kMR"

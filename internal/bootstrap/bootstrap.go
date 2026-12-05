@@ -1,12 +1,8 @@
-package main
-
-// TLS bootstrap the way a kubelet does it, without a kubelet.
-//
-// ferry's `join` hands this to the real kubelet (--bootstrap-kubeconfig), so
-// there is no Go code in ferry to reuse for the client side. What is reusable
-// is the server side: `ferry token create` mints the bootstrap token, the
-// RBAC that auto-approves node client CSRs, and the cluster-info ConfigMap in
-// kube-public. This file is the client half of that, reading ferry's F10 token.
+// Package bootstrap gets skiff a node identity the way a kubelet does, without
+// a kubelet: a bootstrap token buys a CSR for system:node:<name>, which the
+// cluster auto-approves (deploy/bootstrap), and the node renews its own
+// certificate before it expires.
+package bootstrap
 
 import (
 	"context"
@@ -37,20 +33,22 @@ import (
 	"k8s.io/client-go/util/keyutil"
 )
 
-type identity struct {
-	server string
-	caPEM  []byte
-	cert   string // paths
-	key    string
+// Identity is a node credential on disk.
+type Identity struct {
+	Server string
+	CAPEM  []byte
+	Cert   string // paths
+	Key    string
 }
 
-func (id identity) restConfig() *rest.Config {
+// RESTConfig is a client config that authenticates as the node.
+func (id Identity) RESTConfig() *rest.Config {
 	return &rest.Config{
-		Host: id.server,
+		Host: id.Server,
 		TLSClientConfig: rest.TLSClientConfig{
-			CAData:   id.caPEM,
-			CertFile: id.cert,
-			KeyFile:  id.key,
+			CAData:   id.CAPEM,
+			CertFile: id.Cert,
+			KeyFile:  id.Key,
 		},
 	}
 }
@@ -129,14 +127,28 @@ func fetchCA(server, caHash string) ([]byte, error) {
 	return caPEM, nil
 }
 
-// ensureClientCert returns a node identity, bootstrapping one if the state dir
-// has none (or it expires within a day).
-func ensureClientCert(ctx context.Context, dir, server, token, nodeName string) (identity, error) {
-	id := identity{server: server, cert: filepath.Join(dir, "client.crt"), key: filepath.Join(dir, "client.key")}
-	if ca, err := os.ReadFile(filepath.Join(dir, "ca.crt")); err == nil && certValid(id.cert) {
-		id.caPEM = ca
+// Load returns the identity stored in dir, if it has a certificate that has
+// not expired.
+func Load(dir, server string) (Identity, error) {
+	id := Identity{Server: server, Cert: filepath.Join(dir, "client.crt"), Key: filepath.Join(dir, "client.key")}
+	ca, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return id, err
+	}
+	id.CAPEM = ca
+	if left, _ := lifeLeft(id.Cert); left <= 0 {
+		return id, fmt.Errorf("no valid client certificate in %s; run skiff join again", dir)
+	}
+	return id, nil
+}
+
+// Join returns the identity in dir, or bootstraps one with token if there
+// is none.
+func Join(ctx context.Context, dir, server, token, nodeName string) (Identity, error) {
+	if id, err := Load(dir, server); err == nil {
 		return id, nil
 	}
+	id := Identity{Server: server, Cert: filepath.Join(dir, "client.crt"), Key: filepath.Join(dir, "client.key")}
 	if token == "" {
 		return id, fmt.Errorf("no usable client cert in %s and no --token", dir)
 	}
@@ -152,7 +164,7 @@ func ensureClientCert(ctx context.Context, dir, server, token, nodeName string) 
 	if err != nil {
 		return id, err
 	}
-	id.caPEM = caPEM
+	id.CAPEM = caPEM
 	bootCfg := &rest.Config{Host: server, BearerToken: cred, TLSClientConfig: rest.TLSClientConfig{CAData: caPEM}}
 	certPEM, keyPEM, err := requestCert(ctx, bootCfg, nodeName,
 		certificatesv1.KubeAPIServerClientKubeletSignerName,
@@ -163,40 +175,12 @@ func ensureClientCert(ctx context.Context, dir, server, token, nodeName string) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return id, err
 	}
-	for p, b := range map[string][]byte{filepath.Join(dir, "ca.crt"): caPEM, id.cert: certPEM, id.key: keyPEM} {
+	for p, b := range map[string][]byte{filepath.Join(dir, "ca.crt"): caPEM, id.Cert: certPEM, id.Key: keyPEM} {
 		if err := os.WriteFile(p, b, 0o600); err != nil {
 			return id, err
 		}
 	}
 	return id, nil
-}
-
-// ensureServingCert asks for a kubelet-serving cert with the node's IP in it.
-// kube-controller-manager never auto-approves these: someone (or an approver)
-// has to `kubectl certificate approve` it. Falls back to self-signed after
-// `wait`, which works only because the API server is not given
-// --kubelet-certificate-authority.
-func ensureServingCert(ctx context.Context, dir string, id identity, nodeName string, ip net.IP, wait time.Duration) (tls.Certificate, error) {
-	crt, key := filepath.Join(dir, "serving.crt"), filepath.Join(dir, "serving.key")
-	if certValid(crt) {
-		return tls.LoadX509KeyPair(crt, key)
-	}
-	cctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	certPEM, keyPEM, err := requestCert(cctx, id.restConfig(), nodeName,
-		certificatesv1.KubeletServingSignerName,
-		[]certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageServerAuth}, []net.IP{ip})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "serving CSR not issued (%v); using a self-signed serving cert\n", err)
-		certPEM, keyPEM, err = certutil.GenerateSelfSignedCertKey(nodeName, []net.IP{ip}, nil)
-		if err != nil {
-			return tls.Certificate{}, err
-		}
-	} else {
-		_ = os.WriteFile(crt, certPEM, 0o600)
-		_ = os.WriteFile(key, keyPEM, 0o600)
-	}
-	return tls.X509KeyPair(certPEM, keyPEM)
 }
 
 func requestCert(ctx context.Context, cfg *rest.Config, nodeName, signer string, usages []certificatesv1.KeyUsage, ips []net.IP) (certPEM, keyPEM []byte, err error) {
@@ -225,11 +209,49 @@ func requestCert(ctx context.Context, cfg *rest.Config, nodeName, signer string,
 	return certPEM, keyPEM, err
 }
 
-func certValid(path string) bool {
+// lifeLeft is the fraction of the certificate's lifetime still to run.
+func lifeLeft(path string) (float64, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return 0, err
 	}
 	certs, err := certutil.ParseCertsPEM(b)
-	return err == nil && len(certs) > 0 && time.Until(certs[0].NotAfter) > 24*time.Hour
+	if err != nil || len(certs) == 0 {
+		return 0, fmt.Errorf("%s: no certificate", path)
+	}
+	c := certs[0]
+	total := c.NotAfter.Sub(c.NotBefore)
+	if total <= 0 {
+		return 0, nil
+	}
+	return float64(time.Until(c.NotAfter)) / float64(total), nil
+}
+
+// RenewIfDue asks for a new client certificate, with the current one, once
+// less than 30% of its life is left (the kubelet's own threshold is similar).
+// selfnodeclient RBAC auto-approves it. It reports whether it renewed: the
+// caller restarts so every client picks up the new pair.
+func RenewIfDue(ctx context.Context, id Identity, nodeName string) (bool, error) {
+	left, err := lifeLeft(id.Cert)
+	if err != nil {
+		return false, err
+	}
+	if left > 0.3 {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	certPEM, keyPEM, err := requestCert(ctx, id.RESTConfig(), nodeName,
+		certificatesv1.KubeAPIServerClientKubeletSignerName,
+		[]certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageClientAuth}, nil)
+	if err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(id.Key+".new", keyPEM, 0o600); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(id.Cert, certPEM, 0o600); err != nil {
+		return false, err
+	}
+	return true, os.Rename(id.Key+".new", id.Key)
 }
