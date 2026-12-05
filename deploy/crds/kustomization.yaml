@@ -21,3 +21,4 @@ resources:
   - skiff.kurpuis.com_macsshknownhosts.yaml
   - skiff.kurpuis.com_macsshservers.yaml
   - skiff.kurpuis.com_mactimezones.yaml
+  - skiff.kurpuis.com_macwireguards.yaml

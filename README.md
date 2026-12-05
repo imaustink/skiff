@@ -94,8 +94,9 @@ All in `skiff.kurpuis.com/v1alpha1`. One example of each is in
 | `MacSSHKey` | a user's key pair, from a Secret or generated on the Mac |
 | `MacSSHConfig` | SSH client Host profiles and options, per user or system-wide |
 | `MacSSHKnownHosts` | pinned host keys and host CAs, per user or system-wide |
+| `MacWireGuard` | a WireGuard tunnel kept up by a launchd job, with a key made on the Mac |
 
-Order on each pass: system settings, then taps, packages, App Store apps,
+Order on each pass: system settings, then taps, packages, WireGuard tunnels, App Store apps,
 files, SSH, defaults, launch services, and scripts last, so a script can rely on
 everything else being in place.
 
@@ -138,6 +139,28 @@ skiff manages all of a Mac's SSH setup ([examples/ssh.yaml](examples/ssh.yaml)):
 
 skiff never writes through a symlink, so a `~/.ssh/config` symlinked from a
 dotfiles repo makes the resource fail rather than overwrite your repo.
+
+## WireGuard
+
+`MacWireGuard` keeps a tunnel up to a WireGuard server, such as a UniFi
+gateway's, so a Mac away from home still reaches the cluster and home
+networks ([examples/wireguard.yaml](examples/wireguard.yaml)).
+
+- **The key is made on the Mac**, once, in `/etc/wireguard/<name>.key`
+  (root, 0600), and never leaves it. The public key shows in the resource's
+  status; add it as a peer on the server.
+- **The config** is `/etc/wireguard/<name>.conf`, for `wg-quick`. It loads
+  the private key from the key file at `PostUp`, so the config holds no
+  secret but an optional pre-shared key, from a Secret.
+- **A launchd job** (`com.kurpuis.skiff.wireguard.<name>`) brings the tunnel
+  up at boot and whenever it's gone. A changed config restarts the tunnel.
+- **Split tunnel by default:** only `allowedIPs` go through it. List
+  `0.0.0.0/0` to send everything.
+- **Needs `wireguard-tools`**: a `HomebrewFormula` for it applies first.
+
+skiff can only set up the tunnel once the Mac has joined, so join at home
+(or bring a tunnel up by hand with `wg-quick` for the join). After that the
+Mac keeps its connection to the cluster wherever it is.
 
 ## Install
 

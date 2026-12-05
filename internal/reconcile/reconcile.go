@@ -76,7 +76,7 @@ func All() []Reconciler {
 		&brewTap{b}, &brewPackage{b, false}, &brewPackage{b, true}, &masApp{b},
 		&defaultsKind{}, &softwareUpdate{}, &file{}, &launchService{}, &script{},
 		&hostname{}, &timeZone{}, &firewall{}, &remoteAccess{}, &power{},
-		&sshServer{}, &sshHostKey{}, &authorizedKeys{}, &sshKey{}, &sshConfig{}, &knownHosts{},
+		&sshServer{}, &sshHostKey{}, &authorizedKeys{}, &sshKey{}, &sshConfig{}, &knownHosts{}, &wireGuard{},
 	}
 }
 

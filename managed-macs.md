@@ -165,7 +165,7 @@ What changes in the plan:
   `run`, `uninstall [--purge]`, `version`. Cert renewal below 30% of its
   lifetime, then exit for launchd to restart.
 - [x] Node registration with fact labels, pods 0, taint.
-- [x] 20 CRDs, one per thing managed (see README). Generated with
+- [x] 21 CRDs, one per thing managed (see README). Generated with
   controller-gen v0.23.0 (`make crds`).
 - [x] Controller: informers, ordering, backoff, resync, conflicts, ledger,
   per-Mac status by SSA.
@@ -178,6 +178,13 @@ What changes in the plan:
   `MacSSHKnownHosts`. Tested in dev mode against a cluster: every kind
   applied; drift corrected; undo; conflict hand-over. Rendered sshd config
   accepted by the real `sshd -t`.
+- [x] `MacWireGuard` (2026-12-05): a wg-quick tunnel with the key made on
+  the Mac (only the public key leaves it, in status), the private key
+  loaded at `PostUp` so the config holds no secret, and a launchd watchdog
+  that brings it up at boot and when it drops. For remote access through
+  the home gateway's WireGuard server; the gateway side is the
+  unifi-operator's `WireGuardPeer`. Unit-tested and in dev mode; untested
+  as root.
 - [x] `deploy/`: namespace, CRDs, RBAC (Macs, content Role, bootstrap and
   auto-approval), status VAP, Argo CD health Lua. `kubectl apply -k deploy/`.
 - [x] e2e in dev mode on a disposable ferry 1.37 cluster, as a real
@@ -198,7 +205,7 @@ What changes in the plan:
   `com.kurpuis.skiff.*`).
 - [ ] Root mode, still untested: `MacHostname`, `MacFirewall`,
   `MacPowerSettings`, `MacRemoteAccess` (Full Disk Access), the SSH kinds
-  (the `sshd -t` check and rollback only run as root),
+  (the `sshd -t` check and rollback only run as root), `MacWireGuard`,
   `MacSoftwareUpdate`, `MacAppStoreApp`, user-scope `MacLaunchService` and
   `MacDefaults` for the console user, certificate renewal.
 - Size: 29 MB stripped, down from 54 MB in the spike (no pod controller,

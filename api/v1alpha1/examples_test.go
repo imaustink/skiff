@@ -34,6 +34,7 @@ func TestExamples(t *testing.T) {
 		"MacSSHKey":            func() any { return &v1.MacSSHKey{} },
 		"MacSSHConfig":         func() any { return &v1.MacSSHConfig{} },
 		"MacSSHKnownHosts":     func() any { return &v1.MacSSHKnownHosts{} },
+		"MacWireGuard":         func() any { return &v1.MacWireGuard{} },
 	}
 	files, _ := filepath.Glob("../../examples/*.yaml")
 	if len(files) == 0 {

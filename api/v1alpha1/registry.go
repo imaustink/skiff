@@ -26,6 +26,7 @@ var Kinds = []KindInfo{
 	{Kind: "HomebrewTap", Plural: "homebrewtaps", Order: 10},
 	{Kind: "HomebrewFormula", Plural: "homebrewformulas", Order: 20},
 	{Kind: "HomebrewCask", Plural: "homebrewcasks", Order: 20},
+	{Kind: "MacWireGuard", Plural: "macwireguards", Order: 25},
 	{Kind: "MacAppStoreApp", Plural: "macappstoreapps", Order: 30},
 	{Kind: "MacFile", Plural: "macfiles", Order: 40},
 	{Kind: "MacSSHHostKey", Plural: "macsshhostkeys", Order: 45},
