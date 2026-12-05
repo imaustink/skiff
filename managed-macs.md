@@ -7,7 +7,7 @@ git and a small daemon on each Mac reconciles.
 Status:
 - Design agreed on 2026-12-05.
 - Phase 0 spike was done the same day. Its results are below; the code is in
-  git history (`spike/` at c428efe).
+  git history (`spike/` at 694e988).
 - Phase 1 (this repo) works end to end in dev mode, and in root mode on a real
   Mac for the package, file, defaults and launchd kinds.
 
@@ -95,7 +95,7 @@ client CA (7). skiff serves nothing.
 Run on a disposable ferry 1.37.0 cluster, then on a throwaway k3s
 v1.37.3+k3s1 control plane (`server --disable-agent`, egress mode `agent`)
 running as a pod inside it. Both are gone now. The live cluster was not
-touched. Code: `spike/` at c428efe.
+touched. Code: `spike/` at 694e988.
 
 What works:
 
