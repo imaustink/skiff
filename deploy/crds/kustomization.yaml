@@ -8,10 +8,15 @@ resources:
   - skiff.kurpuis.com_macdefaults.yaml
   - skiff.kurpuis.com_macfiles.yaml
   - skiff.kurpuis.com_macfirewalls.yaml
+  - skiff.kurpuis.com_macgroups.yaml
   - skiff.kurpuis.com_machostnames.yaml
   - skiff.kurpuis.com_maclaunchservices.yaml
+  - skiff.kurpuis.com_macloginitems.yaml
+  - skiff.kurpuis.com_macnvrams.yaml
   - skiff.kurpuis.com_macpowersettings.yaml
+  - skiff.kurpuis.com_macprinters.yaml
   - skiff.kurpuis.com_macremoteaccesses.yaml
+  - skiff.kurpuis.com_macrosettas.yaml
   - skiff.kurpuis.com_macscripts.yaml
   - skiff.kurpuis.com_macsoftwareupdates.yaml
   - skiff.kurpuis.com_macsshauthorizedkeys.yaml
@@ -20,5 +25,8 @@ resources:
   - skiff.kurpuis.com_macsshkeys.yaml
   - skiff.kurpuis.com_macsshknownhosts.yaml
   - skiff.kurpuis.com_macsshservers.yaml
+  - skiff.kurpuis.com_macsudoers.yaml
+  - skiff.kurpuis.com_mactimemachines.yaml
   - skiff.kurpuis.com_mactimezones.yaml
+  - skiff.kurpuis.com_macusers.yaml
   - skiff.kurpuis.com_macwireguards.yaml

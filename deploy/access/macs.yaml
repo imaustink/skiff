@@ -37,6 +37,14 @@ rules:
       - macsshknownhosts
       - macsshconfigs
       - macwireguards
+      - macusers
+      - macgroups
+      - macsudoers
+      - macrosettas
+      - macnvrams
+      - mactimemachines
+      - macloginitems
+      - macprinters
     verbs: ["get", "list", "watch"]
   - apiGroups: ["skiff.kurpuis.com"]
     resources:
@@ -61,6 +69,14 @@ rules:
       - macsshknownhosts/status
       - macsshconfigs/status
       - macwireguards/status
+      - macusers/status
+      - macgroups/status
+      - macsudoers/status
+      - macrosettas/status
+      - macnvrams/status
+      - mactimemachines/status
+      - macloginitems/status
+      - macprinters/status
     verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
