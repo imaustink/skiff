@@ -133,12 +133,23 @@ func renderWG(id, keyPath string, s v1alpha1.MacWireGuardSpec, psks []string) ([
 
 // wgWatchJob brings the tunnel up at boot and whenever it's gone (wireguard-go
 // exited, or a down left it half torn down), checking every 30 seconds.
+// wgIsUp is a shell test for the tunnel being up. On macOS the interface
+// is a utunN, not the tunnel's name: wg-quick records which one in
+// /var/run/wireguard/<name>.name, and `wg show <name>` always fails.
+func wgIsUp(name string) string {
+	return fmt.Sprintf(`i=$(cat /var/run/wireguard/%s.name 2>/dev/null) && [ -n "$i" ] && wg show "$i" >/dev/null 2>&1`, name)
+}
+
 func wgWatchJob(name, logPath string) launchd.Job {
 	script := fmt.Sprintf(`PATH=%s; export PATH
 while :; do
-  wg show %s >/dev/null 2>&1 || { wg-quick down %s >/dev/null 2>&1; wg-quick up %s; }
+  if ! { %s; }; then
+    echo "$(date '+%%F %%T') %s is down; bringing it up"
+    wg-quick down %s >/dev/null 2>&1
+    wg-quick up %s
+  fi
   sleep 30
-done`, wgPath, name, name, name)
+done`, wgPath, wgIsUp(name), name, name, name)
 	return launchd.Job{
 		Label:            wgLabel(name),
 		ProgramArguments: []string{"/bin/sh", "-c", script},
@@ -267,7 +278,7 @@ func (wireGuard) Apply(env *Env, obj *unstructured.Unstructured) Result {
 		changes = append(changes, "started the tunnel job")
 	}
 	state := "up"
-	if _, err := (run.Cmd{Name: "/bin/sh", Args: []string{"-c", "PATH=" + wgPath + " wg show " + s.Name}, Timeout: 30 * time.Second}).Run(env.Ctx); err != nil {
+	if _, err := (run.Cmd{Name: "/bin/sh", Args: []string{"-c", "PATH=" + wgPath + "; export PATH; " + wgIsUp(s.Name)}, Timeout: 30 * time.Second}).Run(env.Ctx); err != nil {
 		state = "coming up"
 	}
 	res.Message = keyMsg + "; " + state

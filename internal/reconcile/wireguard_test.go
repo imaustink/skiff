@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,5 +125,39 @@ func TestWireGuardDev(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "home.key")); !os.IsNotExist(err) {
 		t.Fatal("key still there")
+	}
+}
+
+// The watch job finds the tunnel by the utun wg-quick recorded: on macOS
+// `wg show <name>` always fails, and a job that trusted it tore down a
+// working tunnel every 30 seconds.
+func TestWGWatchJobFindsUtun(t *testing.T) {
+	script := wgWatchJob("home", "/var/log/skiff/wireguard-home.log").ProgramArguments[2]
+	if strings.Contains(script, "wg show home") {
+		t.Fatalf("checks the tunnel by name:\n%s", script)
+	}
+	for _, w := range []string{"/var/run/wireguard/home.name", `wg show "$i"`, "wg-quick up home"} {
+		if !strings.Contains(script, w) {
+			t.Fatalf("script lacks %s:\n%s", w, script)
+		}
+	}
+	// The test itself, against a fake run dir and wg.
+	dir := t.TempDir()
+	check := strings.ReplaceAll(wgIsUp("home"), "/var/run/wireguard", dir)
+	sh := func() error {
+		c := exec.Command("/bin/sh", "-c", "PATH="+dir+":$PATH; "+check)
+		return c.Run()
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wg"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"show utun8\" ]\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if sh() == nil {
+		t.Fatal("up with no name file")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "home.name"), []byte("utun8\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sh(); err != nil {
+		t.Fatalf("down with utun8 recorded: %v", err)
 	}
 }
