@@ -129,7 +129,55 @@ func (d Domain) InstallPlist(ctx context.Context, label string, plist []byte, ui
 	if st, err := d.Status(ctx, label); err == nil && st.Loaded {
 		_ = d.bootout(ctx, label)
 	}
-	return d.run(ctx, "bootstrap", d.Target, p)
+	return d.bootstrap(ctx, label)
+}
+
+// bootstrap loads the plist for label. launchd refuses to load a job that is
+// still going away ("Bootstrap failed: 5: Input/output error"), which is
+// what a bootstrap right after a bootout often meets: wait for the old job
+// to be gone, and retry while launchd says 5, for up to bootstrapWait.
+func (d Domain) bootstrap(ctx context.Context, label string) error {
+	deadline := time.Now().Add(bootstrapWait)
+	for {
+		if st, err := d.Status(ctx, label); err == nil && st.Loaded && time.Now().Before(deadline) {
+			if !sleepCtx(ctx, bootstrapPoll) {
+				return ctx.Err()
+			}
+			continue
+		}
+		err := d.run(ctx, "bootstrap", d.Target, d.path(label))
+		if err == nil || !stillGoing(err) || !time.Now().Before(deadline) {
+			return err
+		}
+		if !sleepCtx(ctx, bootstrapPoll) {
+			return err
+		}
+	}
+}
+
+var (
+	bootstrapWait = 15 * time.Second
+	bootstrapPoll = 250 * time.Millisecond
+)
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// stillGoing is launchd's answer to loading a job that is being booted out.
+func stillGoing(err error) bool {
+	var ce *cmdError
+	if !errors.As(err, &ce) {
+		return false
+	}
+	return strings.Contains(ce.out, "Bootstrap failed: 5:")
 }
 
 // Plist returns the plist on disk for label, if any.
@@ -141,7 +189,7 @@ func (d Domain) Load(ctx context.Context, label string) error {
 	if st, err := d.Status(ctx, label); err == nil && st.Loaded {
 		return nil
 	}
-	return d.run(ctx, "bootstrap", d.Target, d.path(label))
+	return d.bootstrap(ctx, label)
 }
 
 // Remove stops the job (SIGTERM, then SIGKILL after ExitTimeOut) and deletes

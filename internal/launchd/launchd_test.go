@@ -98,3 +98,26 @@ func TestRealLaunchd(t *testing.T) {
 		t.Fatalf("second remove: %v", err)
 	}
 }
+
+// Reinstalling a running job: the bootstrap after the bootout used to meet
+// "Bootstrap failed: 5: Input/output error" while the old job was going away.
+func TestRealLaunchdReinstall(t *testing.T) {
+	if runtime.GOOS != "darwin" || testing.Short() {
+		t.Skip("needs launchd")
+	}
+	ctx := context.Background()
+	d := Domain{Target: fmt.Sprintf("gui/%d", os.Getuid()), Dir: t.TempDir()}
+	label := fmt.Sprintf("com.kurpuis.skiff.test.%d", time.Now().UnixNano())
+	t.Cleanup(func() { _ = d.Remove(ctx, label) })
+	for i := 0; i < 3; i++ {
+		j := Job{Label: label, ProgramArguments: []string{"/bin/sh", "-c", fmt.Sprintf("trap '' TERM; echo %d; while :; do sleep 1; done", i)},
+			Restart: RestartAlways, ExitTimeout: 2}
+		if err := d.Install(ctx, j); err != nil {
+			t.Fatalf("install %d: %v", i, err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if st, err := d.Status(ctx, label); err != nil || !st.Loaded {
+		t.Fatalf("not loaded after reinstalls: %+v %v", st, err)
+	}
+}
