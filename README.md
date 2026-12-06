@@ -23,10 +23,10 @@ $ kubectl -n mac-system get homebrewcask firefox -o jsonpath='{.status.nodes}' |
  {"name": "mac-air",    "phase": "Applied", "observedGeneration": 1, ...}]
 ```
 
-Status: Phase 1. Everything below works end to end against a 1.37 cluster in
-dev mode (unprivileged), and root mode (what `skiff join` installs) has been
-run on a real Mac for packages, files, defaults and launchd; the system kinds
-are next. See [managed-macs.md](managed-macs.md)
+Status: every kind below works end to end against a 1.37 cluster in dev
+mode (unprivileged). Root mode (what `skiff join` installs) has been run on a
+real Mac for packages, files, defaults and launchd; the system, account and
+SSH kinds haven't yet. See [managed-macs.md](managed-macs.md)
 for the design and the decisions behind it.
 
 ## How it works
@@ -95,13 +95,22 @@ All in `skiff.kurpuis.com/v1alpha1`. One example of each is in
 | `MacSSHConfig` | SSH client Host profiles and options, per user or system-wide |
 | `MacSSHKnownHosts` | pinned host keys and host CAs, per user or system-wide |
 | `MacWireGuard` | a WireGuard tunnel kept up by a launchd job, with a key made on the Mac |
+| `MacUser` | a local account: create it (password from a Secret), or manage one: name, shell, admin, hidden |
+| `MacGroup` | a local group and its members; adds without removing unless `exclusive` |
+| `MacSudoers` | a `sudoers.d` drop-in, checked with `visudo` before it's installed |
+| `MacRosetta` | Rosetta 2 on Apple silicon |
+| `MacNVRAM` | firmware variables, like `StartupMute` |
+| `MacTimeMachine` | Time Machine destinations (SMB share or disk), exclusions, automatic backups |
+| `MacPrinter` | a printer queue, driverless IPP Everywhere by default; default printer, sharing |
+| `MacLoginItem` | an app opened when a user logs in |
 
-Order on each pass: system settings, then taps, packages, WireGuard tunnels, App Store apps,
-files, SSH, defaults, launch services, and scripts last, so a script can rely on
-everything else being in place.
+Order on each pass: system settings, then users and groups, taps, packages,
+WireGuard tunnels, App Store apps and printers, files and sudoers, SSH,
+defaults, launch services and login items, and scripts last, so a script can
+rely on everything else being in place.
 
-The system kinds (`MacHostname` through `MacSoftwareUpdate`) and
-`MacSSHServer` are one per Mac:
+The system kinds (`MacHostname` through `MacSoftwareUpdate`),
+`MacSSHServer` and `MacTimeMachine` are one per Mac:
 when two select the same Mac, the oldest wins and the other reports
 `Conflict` there.
 
@@ -234,6 +243,16 @@ reports `RequiresRoot` with what it would have done.
   a bare `y`, `n`, `yes`, `no`, `on` or `off` as `true`/`false`.
 - **Remote Login** can only be switched by a process with Full Disk Access.
   Grant it to `/usr/local/bin/skiff` in System Settings, Privacy & Security.
+- **Passwords go in on stdin.** `MacUser.passwordFrom` and Time Machine
+  share passwords are given to `sysadminctl` and `tmutil` at their password
+  prompt, never on a command line where `ps` would show them.
+- **`MacUser` and `MacGroup` never delete what they didn't make**: an
+  account or group that already existed is only managed, and accounts below
+  uid 501 or logged in at the screen are never deleted (home folders are
+  always kept).
+- **`MacTimeMachine`** needs Full Disk Access for skiff, like Remote Login.
+- **`MacLoginItem`** takes effect at the user's next login, so it never
+  opens an app in the middle of someone's session.
 - **`MacAppStoreApp`** needs `mas` installed (a `HomebrewFormula` will do)
   and someone signed in to the App Store.
 - **A label change on a Mac reapplies everything there**, since which

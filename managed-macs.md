@@ -165,7 +165,7 @@ What changes in the plan:
   `run`, `uninstall [--purge]`, `version`. Cert renewal below 30% of its
   lifetime, then exit for launchd to restart.
 - [x] Node registration with fact labels, pods 0, taint.
-- [x] 21 CRDs, one per thing managed (see README). Generated with
+- [x] 29 CRDs, one per thing managed (see README). Generated with
   controller-gen v0.23.0 (`make crds`).
 - [x] Controller: informers, ordering, backoff, resync, conflicts, ledger,
   per-Mac status by SSA.
@@ -213,7 +213,8 @@ What changes in the plan:
 
 ### Phase 2: balsa component `managed-macs` (off by default, generic)
 
-**In review: imaustink/balsa#79 (v0.31.0).** Apps `skiff-crds` and
+**Done: imaustink/balsa#79 (v0.35.0), fixed in #83 (v0.35.1: one Argo CD
+health key per kind; a key with a wildcard isn't a valid ConfigMap key).** Apps `skiff-crds` and
 `skiff-access` from this repo's `deploy/crds` and `deploy/access`, plus a
 chart: bootstrap groups and auto-approve/renew, `secretReaders` (per-Mac
 RoleBindings), and the node alerts with Macs left out (monitoring disables
@@ -238,10 +239,10 @@ balsa.
 
 ### Phase 3: this repo's Mac config
 
-**In review: imaustink/homelab#359.** It bumps balsa, turns the component
-on, and adds the `macs` tenant app, starting with the homelab hosts as
-system-wide SSH profiles on the admin Mac. Merge order: skiff#1, balsa#79,
-then homelab#359.
+**Done: imaustink/homelab#359, #368, #369 (2026-12-05).** balsa v0.35.1 with
+the component on, the `macs` tenant app (homelab SSH profiles on the admin
+Mac, a WireGuard tunnel), and the UDM's WireGuard server through
+unifi-operator 0.10.0's `WireGuardPeer`. No Mac has joined yet.
 
 
 - Bump balsa and turn on `managed-macs` in `balsa/cluster.d/`.
@@ -249,6 +250,31 @@ then homelab#359.
   start.
 - A per-Mac content RoleBinding for each Mac that reads Secrets.
 - A route from each Mac to the API server when it's away from home (Q5).
+
+### Phase 5: more kinds (in review)
+
+Eight kinds from Q8, the same frame as the rest:
+
+- `MacUser` (sysadminctl, dscl): create with a password from a Secret, or
+  manage an existing account's name, shell, admin and hidden flags. Never
+  deletes an account it didn't create, one below uid 501, or the console
+  user; home folders are kept.
+- `MacGroup` (dseditgroup): create, add members, `exclusive` to remove the
+  rest. Membership is checked with `dseditgroup checkmember`, which counts a
+  user's primary group (GroupMembership doesn't list it).
+- `MacSudoers`: `/etc/sudoers.d/skiff-<name>`, 0440, after `visudo -c`.
+- `MacRosetta`, `MacNVRAM`, `MacTimeMachine` (one per Mac; tmutil, Full Disk
+  Access), `MacPrinter` (lpadmin, IPP Everywhere), `MacLoginItem` (a user
+  LaunchAgent skiff owns, active from the next login).
+
+Tested: unit tests; every example accepted by the CRDs on a disposable
+ferry cluster, and bad specs refused; a dev-mode daemon joined to it
+reported on all eight kinds, and `removeOnDelete` undid the sudoers drop-in
+and the login item. Untested as root: everything that writes (creating
+users and groups, lpadmin, nvram, tmutil, softwareupdate), and whether
+`sysadminctl -password -` and `tmutil setdestination -p` read the password
+from stdin when there's no terminal. If they don't, those two report
+Failed and nothing is created.
 
 ### Phase 4: roll out
 
@@ -263,20 +289,22 @@ Nothing to approve by hand afterwards.
    a dependency. skiff's own kinds cover Homebrew, `defaults`, files, launchd
    and scripts, with status per resource. nix-darwin could still be driven
    with a `MacScript`.
-2. **Where does the Mac config live?** A `macs/` folder in the cluster repo,
-   or its own private repo.
+2. ~~Where does the Mac config live?~~ **Decided:** the cluster repo,
+   `kubernetes/workloads/macs/` in homelab, as a tenant app.
 3. ~~k3s `egress-selector-mode`~~ Moot: skiff serves nothing.
 4. ~~Does k3s auto-approve~~ **Answered:** no, add the bootstrap RBAC
    (Phase 2).
-5. **Tailscale, or a VPN we already have**, for the Macs when they're away?
-   Outbound only: the Mac needs to reach `:6443`.
+5. ~~Tailscale, or a VPN we already have?~~ **Decided:** WireGuard on the
+   UDM. `MacWireGuard` on each Mac (key made there), a `WireGuardPeer` per
+   Mac in unifi-operator. Split tunnel to the homelab VLAN and the VIPs.
 6. ~~Do Longhorn and node-ssh-agent tolerate every taint?~~ **Answered:** no.
    And with pods 0 and nothing to run them, a pod that lands anyway stays
    Pending harmlessly.
 7. ~~Does the provider live in the ferry repo?~~ **Decided:** no. skiff is
    its own project with no dependency on ferry.
-8. **More kinds?** Candidates: login items, `sudoers.d` drop-ins, Rosetta,
-   `nvram`, printers, users and groups (`dscl`), Time Machine destinations.
+8. ~~More kinds?~~ **Done (Phase 5):** `MacLoginItem`, `MacSudoers`,
+   `MacRosetta`, `MacNVRAM`, `MacPrinter`, `MacUser`, `MacGroup`,
+   `MacTimeMachine`.
 
 ## Not in scope
 

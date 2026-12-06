@@ -35,6 +35,14 @@ func TestExamples(t *testing.T) {
 		"MacSSHConfig":         func() any { return &v1.MacSSHConfig{} },
 		"MacSSHKnownHosts":     func() any { return &v1.MacSSHKnownHosts{} },
 		"MacWireGuard":         func() any { return &v1.MacWireGuard{} },
+		"MacUser":              func() any { return &v1.MacUser{} },
+		"MacGroup":             func() any { return &v1.MacGroup{} },
+		"MacSudoers":           func() any { return &v1.MacSudoers{} },
+		"MacRosetta":           func() any { return &v1.MacRosetta{} },
+		"MacNVRAM":             func() any { return &v1.MacNVRAM{} },
+		"MacTimeMachine":       func() any { return &v1.MacTimeMachine{} },
+		"MacLoginItem":         func() any { return &v1.MacLoginItem{} },
+		"MacPrinter":           func() any { return &v1.MacPrinter{} },
 	}
 	files, _ := filepath.Glob("../../examples/*.yaml")
 	if len(files) == 0 {

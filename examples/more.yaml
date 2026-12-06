@@ -1,0 +1,99 @@
+# Accounts, sudo, Rosetta, NVRAM, Time Machine, printers and login items.
+
+# A local account for a family member's Mac, password from a Secret (used
+# only when the account is created):
+#   kubectl -n mac-system create secret generic user-sam --from-literal=password=…
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUser
+metadata: {name: sam, namespace: mac-system}
+spec:
+  nodeSelector:
+    matchLabels: {kubernetes.io/hostname: mac-mini}
+  name: sam
+  realName: Sam
+  admin: false
+  passwordFrom:
+    secretKeyRef: {name: user-sam, key: password}
+---
+# A hidden admin account for remote support, made admin on every Mac.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUser
+metadata: {name: support, namespace: mac-system}
+spec:
+  name: support
+  realName: Support
+  admin: true
+  hidden: true
+---
+# Add people to a group without taking anyone out (exclusive: false).
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacGroup
+metadata: {name: developers, namespace: mac-system}
+spec:
+  name: developers
+  realName: Developers
+  members: [alice, sam]
+  removeOnDelete: true
+---
+# sudo rules, checked with visudo before they're installed.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacSudoers
+metadata: {name: power, namespace: mac-system}
+spec:
+  rules:
+    - "%admin ALL=(root) NOPASSWD: /usr/bin/pmset, /usr/sbin/shutdown"
+  removeOnDelete: true
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacRosetta
+metadata: {name: rosetta, namespace: mac-system}
+spec:
+  nodeSelector:
+    matchLabels: {kubernetes.io/arch: arm64}
+---
+# No startup chime.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacNVRAM
+metadata: {name: quiet-boot, namespace: mac-system}
+spec:
+  variables:
+    StartupMute: "%01"
+---
+# Back up to a NAS share. One per Mac. skiff needs Full Disk Access.
+#   kubectl -n mac-system create secret generic timemachine --from-literal=password=…
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacTimeMachine
+metadata: {name: backups, namespace: mac-system}
+spec:
+  enabled: true
+  destinations:
+    - url: smb://timemachine@nas.local/TimeMachine
+      passwordFrom:
+        secretKeyRef: {name: timemachine, key: password}
+  exclusions:
+    - /Users/alice/Downloads
+    - /Users/alice/Library/Caches
+---
+# An AirPrint printer, driverless, as the default.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacPrinter
+metadata: {name: office, namespace: mac-system}
+spec:
+  name: Office
+  uri: ipp://printer.local/ipp/print
+  description: Office printer
+  location: Upstairs
+  options:
+    sides: two-sided-long-edge
+  default: true
+  removeOnDelete: true
+---
+# Open Slack in the background when alice logs in.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacLoginItem
+metadata: {name: slack, namespace: mac-system}
+spec:
+  user: alice
+  application: Slack
+  hidden: true
+  removeOnDelete: true
