@@ -83,11 +83,11 @@ func (j Job) Plist() []byte {
 	return b.Bytes()
 }
 
-func esc(s string) string {
-	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(s))
-	return b.String()
-}
+// esc escapes text for a plist <string>. Only &, < and > become entities:
+// launchd cuts a string at a character reference such as &#xA;, which
+// xml.EscapeText writes for every line break, so a multi-line sh -c script
+// ran only its first line.
+var esc = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
 
 // Domain is a launchd domain plus the directory its plists live in.
 //

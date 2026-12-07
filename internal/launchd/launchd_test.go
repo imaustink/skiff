@@ -121,3 +121,30 @@ func TestRealLaunchdReinstall(t *testing.T) {
 		t.Fatalf("not loaded after reinstalls: %+v %v", st, err)
 	}
 }
+
+// launchd cut a string at &#xA;, so a multi-line sh -c script ran only its
+// first line. Line breaks are written as they are; &, < and > as entities.
+func TestRealLaunchdMultiLineScript(t *testing.T) {
+	if runtime.GOOS != "darwin" || testing.Short() {
+		t.Skip("needs launchd")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	d := Domain{Target: fmt.Sprintf("gui/%d", os.Getuid()), Dir: dir}
+	label := fmt.Sprintf("com.kurpuis.skiff.test.%d", time.Now().UnixNano())
+	log := filepath.Join(dir, "out.log")
+	t.Cleanup(func() { _ = d.Remove(ctx, label) })
+	script := "echo one\nif [ 1 -lt 2 ] && true; then echo 'two <&>'; fi\necho three >&2"
+	if err := d.Install(ctx, Job{Label: label, ProgramArguments: []string{"/bin/sh", "-c", script}, Restart: RestartNever, StdoutPath: log, StderrPath: log}); err != nil {
+		t.Fatal(err)
+	}
+	want := "one\ntwo <&>\nthree\n"
+	var got []byte
+	for i := 0; i < 50; i++ {
+		if got, _ = os.ReadFile(log); string(got) == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("output %q, want %q", got, want)
+}
