@@ -87,7 +87,9 @@ spec:
                 minimum: 1280
                 type: integer
               name:
-                description: 'Name of the tunnel: `wg show <name>`, /etc/wireguard/<name>.conf.'
+                description: |-
+                  Name of the tunnel: `wg-quick up <name>`, /etc/wireguard/<name>.conf.
+                  On macOS the interface itself is a utunN (`sudo wg show` lists it).
                 pattern: ^[a-zA-Z0-9_=+.-]{1,15}$
                 type: string
               nodeSelector:
