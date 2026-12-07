@@ -167,9 +167,30 @@ networks ([examples/wireguard.yaml](examples/wireguard.yaml)).
   `0.0.0.0/0` to send everything.
 - **Needs `wireguard-tools`**: a `HomebrewFormula` for it applies first.
 
-skiff can only set up the tunnel once the Mac has joined, so join at home
-(or bring a tunnel up by hand with `wg-quick` for the join). After that the
-Mac keeps its connection to the cluster wherever it is.
+- **Check it with `sudo wg show`.** On macOS the interface is a `utunN`, not
+  the tunnel's name, so `wg show <name>` never finds it; wg-quick records
+  which `utunN` in `/var/run/wireguard/<name>.name`. The job logs each time
+  it brings the tunnel up in `/var/log/skiff/wireguard-<name>.log`.
+
+skiff can only set up the tunnel once the Mac has joined. To join away from
+home, make the key yourself first (skiff keeps a key that's already there),
+add the peer on the server, and bring the tunnel up by hand for the join:
+
+```sh
+brew install wireguard-tools
+sudo mkdir -m 700 -p /etc/wireguard
+sudo sh -c 'umask 077; wg genkey > /etc/wireguard/home.key'
+sudo sh -c 'wg pubkey < /etc/wireguard/home.key'   # the peer's public key
+# write /etc/wireguard/home.conf as the MacWireGuard would, with
+#   PostUp = wg set %i private-key /etc/wireguard/home.key
+sudo wg-quick up home
+```
+
+After the join skiff takes the tunnel over (it may restart it once, for its
+own config), and the Mac keeps its connection to the cluster wherever it is.
+If the tunnel breaks while it carries the API server's address, skiff can't
+hear about a fix: `sudo launchctl bootout system/com.kurpuis.skiff.wireguard.<name>`
+and `sudo wg-quick down <name>` on the Mac.
 
 ## Install
 
@@ -207,7 +228,10 @@ sudo ./bin/skiff join --server https://k3s.home.arpa:6443 --token K10…
 `join` gets a client certificate through a CSR, copies itself to
 `/usr/local/bin/skiff`, writes `/etc/skiff/config.yaml`, and starts the
 daemon. Logs are in `/var/log/skiff/skiff.log`. The certificate renews
-itself before it expires. ferry tokens (`F10…`) work too.
+itself before it expires. ferry tokens (`F10…`) work too. The node is
+`mac-<hostname>`; `--name` picks another, for resources that already select
+the Mac by name. Running `join` again over a joined Mac updates the binary
+and restarts the daemon.
 
 A Mac that should read Secrets or ConfigMaps (`MacFile.contentFrom`,
 `MacScript.scriptFrom`) needs a RoleBinding of its own, so each Mac reads

@@ -31,7 +31,8 @@ type MacWireGuardSpec struct {
 	// Ensure absent, or removeOnDelete on delete, takes the tunnel down and
 	// removes its config, job and key.
 	Lifecycle `json:",inline"`
-	// Name of the tunnel: `wg show <name>`, /etc/wireguard/<name>.conf.
+	// Name of the tunnel: `wg-quick up <name>`, /etc/wireguard/<name>.conf.
+	// On macOS the interface itself is a utunN (`sudo wg show` lists it).
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_=+.-]{1,15}$`
 	Name string `json:"name"`
 	// Addresses of this end of the tunnel, with prefix: 192.168.3.10/32.
