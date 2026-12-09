@@ -37,6 +37,7 @@ type Facts struct {
 	MemoryBytes  string
 	Battery      bool // a laptop
 	Serial       string
+	MACs         string // the MACsAnnotation, when registering
 }
 
 func Gather(ctx context.Context) Facts {
@@ -53,6 +54,7 @@ func Gather(ctx context.Context) Facts {
 	if m := regexp.MustCompile(`"IOPlatformSerialNumber" = "([^"]+)"`).FindStringSubmatch(o("/usr/sbin/ioreg", "-c", "IOPlatformExpertDevice", "-d", "2")); m != nil {
 		f.Serial = m[1]
 	}
+	f.MACs = MACs()
 	return f
 }
 
@@ -105,7 +107,7 @@ func Spec(name, ip, managed string, f Facts) *corev1.Node {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
 			Labels:      f.Labels(name, managed),
-			Annotations: map[string]string{LabelPrefix + "serial": f.Serial},
+			Annotations: map[string]string{LabelPrefix + "serial": f.Serial, MACsAnnotation: f.MACs},
 		},
 		Spec: corev1.NodeSpec{
 			Taints: []corev1.Taint{{Key: managed, Value: "true", Effect: corev1.TaintEffectNoSchedule}},

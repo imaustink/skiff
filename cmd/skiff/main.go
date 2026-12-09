@@ -288,6 +288,7 @@ func runDaemon(ctx context.Context, args []string) error {
 		return fmt.Errorf("registering node: %w", err)
 	}
 	log.G(ctx).Infof("node %s registered (macOS %s, %s)", cfg.NodeName, facts.MacOSVersion, facts.Model)
+	go node.WatchMACs(ctx, client, cfg.NodeName, facts.MACs, time.Minute, node.MACs)
 
 	disabled := map[string]bool{}
 	for _, k := range cfg.DisabledKinds {

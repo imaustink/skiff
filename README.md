@@ -54,6 +54,14 @@ for the design and the decisions behind it.
   Add your own with `kubectl label node mac-air role=kids`; skiff leaves
   labels it doesn't own alone. A resource with no `nodeSelector` applies to
   every Mac.
+- **Annotations say where the Mac is.** `skiff.kurpuis.com/serial` is its
+  serial number. `skiff.kurpuis.com/macs` lists the hardware addresses of
+  the interfaces that have an IPv4 address now (`aa:bb:cc:dd:ee:ff,…`; not
+  tunnels, loopback or VM bridges). skiff checks it every minute, since
+  macOS gives each Wi-Fi network a private address of its own. Match it
+  against a router's client list to find the Mac on the network even while
+  its node address is a tunnel's: the [balsa](https://github.com/imaustink/balsa)
+  console does.
 - **Status per Mac.** Each resource's `status.nodes` is a list keyed by Mac:
   phase (`Applied`, `Pending`, `Failed`, `Conflict`, `Disabled`,
   `RequiresRoot`), the generation it applied, and a message. Each Mac writes
