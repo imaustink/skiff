@@ -88,8 +88,9 @@ func (f Facts) Labels(nodeName, managed string) map[string]string {
 	return l
 }
 
-// Spec is the Node skiff registers.
-func Spec(name, ip, managed string, f Facts) *corev1.Node {
+// Spec is the Node skiff registers. version is skiff's own, which the Node
+// reports as its kubelet version (kubectl get nodes' VERSION column).
+func Spec(name, ip, managed, version string, f Facts) *corev1.Node {
 	now := metav1.Now()
 	cpu := resource.MustParse("0")
 	if q, err := resource.ParseQuantity(f.CPUs); err == nil {
@@ -125,7 +126,7 @@ func Spec(name, ip, managed string, f Facts) *corev1.Node {
 				Architecture:            runtime.GOARCH,
 				OSImage:                 "macOS " + f.MacOSVersion + " (" + f.Build + ")",
 				KernelVersion:           f.Kernel,
-				KubeletVersion:          "skiff",
+				KubeletVersion:          KubeletVersion(version),
 				ContainerRuntimeVersion: "skiff://launchd",
 				MachineID:               f.Serial,
 			},
@@ -138,6 +139,14 @@ func Spec(name, ip, managed string, f Facts) *corev1.Node {
 			},
 		},
 	}
+}
+
+// KubeletVersion is what the Node reports for skiff version v: skiff-<v>.
+func KubeletVersion(v string) string {
+	if v == "" {
+		v = "dev"
+	}
+	return "skiff-" + v
 }
 
 // Run registers the Node and keeps its lease until ctx ends. ready is
