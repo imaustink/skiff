@@ -4,7 +4,9 @@ kind: Kustomization
 #   crds/       the CRDs
 #   access/     namespace, RBAC for Macs, the status policy
 #   bootstrap/  joining with a k3s bootstrap token
+#   workload/   the DaemonSet that runs the reconciler on each Mac
 resources:
   - crds
   - access
   - bootstrap
+  - workload

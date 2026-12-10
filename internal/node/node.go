@@ -88,9 +88,16 @@ func (f Facts) Labels(nodeName, managed string) map[string]string {
 	return l
 }
 
+// MaxPods is the Node's pod capacity. skiff runs one pod, its own; the
+// room is so the scheduler can place it, and refused pods, while they
+// fail, don't keep a replacement out.
+const MaxPods = "4"
+
 // Spec is the Node skiff registers. version is skiff's own, which the Node
 // reports as its kubelet version (kubectl get nodes' VERSION column).
-func Spec(name, ip, managed, version string, f Facts) *corev1.Node {
+// kubeletPort is where its kubelet API (logs) answers, through the k3s
+// tunnel; 0 for none.
+func Spec(name, ip, managed, version string, kubeletPort int32, f Facts) *corev1.Node {
 	now := metav1.Now()
 	cpu := resource.MustParse("0")
 	if q, err := resource.ParseQuantity(f.CPUs); err == nil {
@@ -100,7 +107,7 @@ func Spec(name, ip, managed, version string, f Facts) *corev1.Node {
 	if q, err := resource.ParseQuantity(f.MemoryBytes); err == nil {
 		mem = q
 	}
-	res := corev1.ResourceList{corev1.ResourcePods: resource.MustParse("0"), corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem}
+	res := corev1.ResourceList{corev1.ResourcePods: resource.MustParse(MaxPods), corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem}
 	cond := func(t corev1.NodeConditionType, s corev1.ConditionStatus, reason, msg string) corev1.NodeCondition {
 		return corev1.NodeCondition{Type: t, Status: s, Reason: reason, Message: msg, LastHeartbeatTime: now, LastTransitionTime: now}
 	}
@@ -114,7 +121,10 @@ func Spec(name, ip, managed, version string, f Facts) *corev1.Node {
 			Taints: []corev1.Taint{{Key: managed, Value: "true", Effect: corev1.TaintEffectNoSchedule}},
 		},
 		Status: corev1.NodeStatus{
-			Phase:       corev1.NodeRunning,
+			Phase: corev1.NodeRunning,
+			DaemonEndpoints: corev1.NodeDaemonEndpoints{
+				KubeletEndpoint: corev1.DaemonEndpoint{Port: kubeletPort},
+			},
 			Capacity:    res,
 			Allocatable: res,
 			Addresses: []corev1.NodeAddress{

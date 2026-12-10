@@ -23,8 +23,11 @@ import (
 	"github.com/imaustink/skiff/internal/bootstrap"
 	"github.com/imaustink/skiff/internal/config"
 	"github.com/imaustink/skiff/internal/controller"
+	"github.com/imaustink/skiff/internal/kubeletapi"
 	"github.com/imaustink/skiff/internal/launchd"
+	"github.com/imaustink/skiff/internal/logbuf"
 	"github.com/imaustink/skiff/internal/node"
+	"github.com/imaustink/skiff/internal/pods"
 	"github.com/imaustink/skiff/internal/run"
 	"github.com/sirupsen/logrus"
 	"github.com/virtual-kubelet/virtual-kubelet/log"
@@ -237,12 +240,15 @@ func copyFile(src, dst string, mode os.FileMode) error {
 
 // ---- run
 
+// logs is the daemon's recent output, for kubectl logs on its pod.
+var logs = logbuf.New(4 << 20)
+
 func runDaemon(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	cfgPath := fs.String("config", config.DefaultPath, "config file")
 	verbose := fs.Bool("v", false, "debug logging")
 	_ = fs.Parse(args)
-	setupLogging(*verbose, os.Stderr)
+	setupLogging(*verbose, io.MultiWriter(os.Stderr, logs))
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -278,9 +284,13 @@ func runDaemon(ctx context.Context, args []string) error {
 	defer cancel()
 	facts := node.Gather(ctx)
 	ready := make(chan struct{})
-	errc := make(chan error, 3)
+	errc := make(chan error, 4)
+	kubeletPort := int32(cfg.KubeletPort)
+	if kubeletPort < 0 {
+		kubeletPort = 0
+	}
 	go func() {
-		errc <- node.Run(ctx, client, node.Spec(cfg.NodeName, cfg.NodeIP, config.ManagedLabel, version, facts), ready)
+		errc <- node.Run(ctx, client, node.Spec(cfg.NodeName, cfg.NodeIP, config.ManagedLabel, version, kubeletPort, facts), ready)
 	}()
 	select {
 	case <-ready:
@@ -294,15 +304,50 @@ func runDaemon(ctx context.Context, args []string) error {
 	for _, k := range cfg.DisabledKinds {
 		disabled[k] = true
 	}
-	ctrl, err := controller.New(controller.Config{
-		Client: client, Dynamic: dyn, NodeName: cfg.NodeName, Namespace: cfg.Namespace,
-		StateDir: cfg.StateDir(), Root: cfg.Root, Disabled: disabled,
-		Resync: time.Duration(cfg.ResyncMinutes) * time.Minute,
+	// The reconciler runs as skiff's pod: while the DaemonSet has one on
+	// this Mac, and not otherwise.
+	pm := pods.New(pods.Config{
+		Client: client, NodeName: cfg.NodeName, NodeIP: cfg.NodeIP, Namespace: cfg.Namespace,
+		Image: cfg.Image, Version: version,
+		Run: func(ctx context.Context, ready func()) error {
+			ctrl, err := controller.New(controller.Config{
+				Client: client, Dynamic: dyn, NodeName: cfg.NodeName, Namespace: cfg.Namespace,
+				StateDir: cfg.StateDir(), Root: cfg.Root, Disabled: disabled,
+				Resync:   time.Duration(cfg.ResyncMinutes) * time.Minute,
+				OnSynced: ready,
+			})
+			if err != nil {
+				return err
+			}
+			return ctrl.Run(ctx)
+		},
 	})
-	if err != nil {
-		return err
+	go func() { errc <- pm.Run(ctx) }()
+
+	// kubectl logs on that pod: the daemon's recent log, through the k3s
+	// tunnel to a kubelet API on loopback.
+	if cfg.KubeletPort > 0 {
+		kapi := kubeletapi.New(kubeletapi.Config{
+			Supervisor: kubeletapi.Supervisor{
+				Server: cfg.Server, NodeName: cfg.NodeName, CAPEM: id.CAPEM,
+				CertFile: id.Cert, KeyFile: id.Key,
+				PasswordFile: filepath.Join(cfg.PKIDir(), "node-password"),
+			},
+			NodeIP: cfg.NodeIP, Port: cfg.KubeletPort, Dir: filepath.Join(cfg.PKIDir(), "kubelet"),
+			Logs: func(ctx context.Context, ns, pod, container string, o kubeletapi.LogOpts) (io.ReadCloser, error) {
+				rns, rname, ok := pm.Running()
+				if !ok || ns != rns || pod != rname || container != pods.ContainerName {
+					return nil, kubeletapi.ErrNotFound
+				}
+				return logs.Open(ctx, o.Tail, o.Follow), nil
+			},
+		})
+		go func() {
+			if err := kapi.Run(ctx); err != nil {
+				log.G(ctx).Errorf("kubelet API: %v", err)
+			}
+		}()
 	}
-	go func() { errc <- ctrl.Run(ctx) }()
 	go func() {
 		t := time.NewTicker(6 * time.Hour)
 		defer t.Stop()

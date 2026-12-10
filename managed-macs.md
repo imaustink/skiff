@@ -19,9 +19,10 @@ Status:
 | OpenYurt (YurtHub) | Not needed. It exists to keep nodes working offline, and management doesn't need that (see below). |
 | ferry joining k3s as a full node | Keep it **for workloads** on an always-on Mac. It runs as the user, not root, so it can't do system management. |
 | Pods as launchd jobs (the first design) | **Dropped 2026-12-05.** It meant a Virtual Kubelet pod provider, the k3s agent tunnel, kubelet serving certs with a CSR approval per Mac per year, the client CA, kubelet-API auth and a command allowlist. All of that existed only to run pods, and a pod on a Mac is root on that Mac. |
-| **CRDs plus a reconciler on each Mac** | **Chosen.** Argo CD applies resources (`HomebrewCask`, `MacDefaults`, `MacFirewall`…) to `mac-system`. Each Mac's daemon watches them, applies the ones that select it, and reports per Mac in `status.nodes`. Nothing is pushed to the Mac and nothing runs as a pod. |
+| **CRDs plus a reconciler on each Mac** | **Chosen.** Argo CD applies resources (`HomebrewCask`, `MacDefaults`, `MacFirewall`…) to `mac-system`. Each Mac's daemon watches them, applies the ones that select it, and reports per Mac in `status.nodes`. Nothing is pushed to the Mac. |
+| The reconciler as skiff's own pod | **Added 2026-12-10 (phase 6).** One fixed pod, not a pod provider: a `skiff` DaemonSet decides which Macs reconcile, and shows them as a workload (`get pods`, `describe`, `logs`). The Mac runs the skiff it has for that pod and refuses any other, so a pod still can't run anything on a Mac. `kubectl logs` uses k3s's agent tunnel and supervisor certificates (no CSR approvals), on a loopback-only kubelet API. |
 
-**Why keep a Node at all, with no pods?** For `kubectl get nodes`,
+**Why keep a Node at all?** For `kubectl get nodes`,
 NotReady when a lid closes, and labels that resources select on with an
 ordinary `nodeSelector`. skiff runs only Virtual Kubelet's node half
 (v1.14.1, k8s.io v0.37.1 libraries): registration, labels and the lease.
@@ -275,6 +276,23 @@ users and groups, lpadmin, nvram, tmutil, softwareupdate), and whether
 `sysadminctl -password -` and `tmutil setdestination -p` read the password
 from stdin when there's no terminal. If they don't, those two report
 Failed and nothing is created.
+
+### Phase 6: the reconciler as a workload (in review)
+
+- [x] The Mac runs skiff's DaemonSet pod: the reconciler starts with it and
+      stops when it goes. Status: Running, Ready once synced, restarts (also
+      when skiff itself restarts), the running version as the image ID.
+- [x] Any other pod bound to a Mac is refused (`Refused`, `Duplicate`).
+- [x] `kubectl logs` (and `-f`, `--tail`): a kubelet API on loopback,
+      reached through k3s's agent tunnel; serving certificate and client CA
+      from the k3s supervisor. No exec, attach or port-forward.
+- [x] `deploy/workload`: the DaemonSet.
+- [x] Tested against a real k3s (in a disposable ferry cluster): scheduling,
+      logs through the tunnel, follow, deschedule and reschedule, a foreign
+      pod refused, exec refused, node-password cleanup on node delete.
+- [ ] balsa: deploy `deploy/workload` in `managed-macs`.
+- [ ] Later: the image tag picks the skiff binary (download, verify, swap),
+      so a DaemonSet rollout updates the Macs.
 
 ### Phase 4: roll out
 

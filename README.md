@@ -34,12 +34,15 @@ for the design and the decisions behind it.
 - **One binary, one launchd daemon** (`com.kurpuis.skiff`, root). It joins
   the cluster with a bootstrap token, as a Node named `mac-<hostname>`, and
   every connection is the Mac dialing out to the API server.
-- **A Node, but no pods.** skiff runs only the node half of
-  [Virtual Kubelet](https://github.com/virtual-kubelet/virtual-kubelet):
-  registration, labels, and the lease, so `kubectl get nodes` shows each Mac
-  and a closed lid shows as NotReady. Pod capacity is 0 and the Node carries
-  a `skiff.kurpuis.com/managed=true:NoSchedule` taint. Nothing is ever run as
-  a pod, so nothing in the cluster can get a root shell on a Mac.
+- **A Node, and one pod: skiff's own.** The daemon is a Node built on
+  [Virtual Kubelet](https://github.com/virtual-kubelet/virtual-kubelet)
+  (registration, labels, the lease), so `kubectl get nodes` shows each Mac
+  and a closed lid shows as NotReady. The reconciler is a pod of the `skiff`
+  DaemonSet: the Mac runs it while that pod is on it, and stops when it
+  goes ([The skiff pod](#the-skiff-pod)). The Node carries a
+  `skiff.kurpuis.com/managed=true:NoSchedule` taint, and any other pod
+  that lands on it is refused, never run, so nothing in the cluster can get
+  a shell on a Mac.
 - **Labels describe the Mac** and resources pick Macs with an ordinary
   `nodeSelector` over them:
 
@@ -209,11 +212,17 @@ kubectl apply -k deploy/
 ```
 
 That's the namespace `mac-system`, the CRDs, RBAC for Macs and for joining,
-and the status admission policy. Argo CD can sync `deploy/` as an app, or
-its parts on their own: `deploy/crds`, `deploy/access` (namespace, Mac RBAC,
-status policy) and `deploy/bootstrap` (joining with a k3s token). The
+the status admission policy, and the `skiff` DaemonSet. Argo CD can sync
+`deploy/` as an app, or its parts on their own: `deploy/crds`,
+`deploy/access` (namespace, Mac RBAC, status policy), `deploy/bootstrap`
+(joining with a k3s token) and `deploy/workload` (the DaemonSet). The
 [balsa](https://github.com/imaustink/balsa) `managed-macs` component deploys
-the first two from this repo and makes the third configurable.
+the CRDs, access and workload from this repo and makes bootstrap
+configurable.
+
+Without the DaemonSet, joined Macs register but manage nothing. Upgrading
+from a skiff that ran the reconciler by itself: deploy `deploy/workload`
+first, then update the Macs; each picks up its pod as it restarts.
 
 The join RBAC binds the k3s default bootstrap group
 (`system:bootstrappers:k3s:default-node-token`) so a k3s bootstrap token can
@@ -268,6 +277,40 @@ skiff run --config ./devroot/etc/skiff/config.yaml -v
 Every path is under `./devroot`, nothing is installed, user-level changes
 (defaults, user agents, Homebrew) run as you, and anything that needs root
 reports `RequiresRoot` with what it would have done.
+
+## The skiff pod
+
+The reconciler runs as a pod of the `skiff` DaemonSet
+([deploy/workload](deploy/workload/daemonset.yaml)), one on each Mac:
+
+```sh
+kubectl -n mac-system get pods -o wide          # which Macs run skiff
+kubectl -n mac-system describe pod skiff-xxxxx  # restarts, events, version
+kubectl -n mac-system logs -f skiff-xxxxx       # the Mac's log, live
+```
+
+- **Running is managing.** The Mac reconciles while the pod is on it:
+  Ready once its caches have synced, a restart when the reconciler fails
+  (and when skiff itself restarts, after an update say). Take a Mac out by
+  narrowing the DaemonSet's `nodeSelector`, or with a label of your own;
+  delete the DaemonSet to stop managing every Mac. Changes made meanwhile
+  wait, and apply once the pod is back. What skiff applied stays.
+- **One kind of pod.** A Mac runs only a pod in `mac-system` with one
+  container, `skiff`, from `ghcr.io/imaustink/skiff` (the Mac's `image`
+  setting), and no command. Anything else bound to it fails with `Refused`,
+  and a second skiff pod with `Duplicate`. The image is never pulled: the
+  Mac runs the skiff it has, and the pod's image ID says which
+  (`skiff://<version>`). The tag is only a label for now.
+- **`kubectl logs` works through the tunnel.** The API server reaches a
+  node's kubelet API through k3s's tunnel: the Mac keeps a websocket open
+  to each API server (`/v1-k3s/connect`), so it still only dials out, and
+  its kubelet API listens on loopback alone (`127.0.0.1:10260`, the
+  `kubeletPort` setting; not 10250, which a Mac running a kubelet such as
+  ferry's already has). The k3s supervisor signs its serving certificate
+  with the server CA, and only callers with a certificate from the
+  cluster's client CA get in. It serves the daemon's recent log, the last
+  4 MiB; `--tail` and `-f` work. k3s only: elsewhere, logs are off.
+- **No exec, attach or port-forward.** They answer 404.
 
 ## Things to know
 
