@@ -114,9 +114,10 @@ All in `skiff.kurpuis.com/v1alpha1`. One example of each is in
 | `MacTimeMachine` | Time Machine destinations (SMB share or disk), exclusions, automatic backups |
 | `MacPrinter` | a printer queue, driverless IPP Everywhere by default; default printer, sharing |
 | `MacLoginItem` | an app opened when a user logs in |
+| `MacDownload` | a file or app from a URL, pinned by SHA-256, taken out of a .tar.gz or .zip if need be |
 
 Order on each pass: system settings, then users and groups, taps, packages,
-WireGuard tunnels, App Store apps and printers, files and sudoers, SSH,
+WireGuard tunnels, App Store apps and printers, files, downloads and sudoers, SSH,
 defaults, launch services and login items, and scripts last, so a script can
 rely on everything else being in place.
 
@@ -335,7 +336,15 @@ kubectl -n mac-system logs -f skiff-xxxxx       # the Mac's log, live
   packages.
 - **`MacFile` refuses** `/System`, `/usr` (except `/usr/local`), `/bin`,
   `/sbin`, `/var/db`, `/Library/Apple` and skiff's own files, and will not
-  write through a symlink.
+  write through a symlink. `MacDownload` refuses the same.
+- **`MacDownload` installs nothing that doesn't match its `sha256`**, and
+  downloads only when the version changes or a file's content drifted (an
+  app is only checked for being there, so one that updates itself isn't put
+  back). Unpacking refuses entries outside the archive, hard links, links
+  that lead out of what's installed, and anything written through a link;
+  it skips macOS's `._*` and `__MACOSX` files, which would break an app's
+  signature. Downloads carry no quarantine flag, so Gatekeeper doesn't
+  check them: the sha256 in git is the check.
 - **Who can edit `mac-system` has root on every Mac.** Keep write access
   there to Argo CD.
 
