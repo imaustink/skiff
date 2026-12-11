@@ -85,9 +85,9 @@ All in `skiff.kurpuis.com/v1alpha1`. One example of each is in
 
 | Kind | Does |
 |---|---|
-| `HomebrewTap` | `brew tap` |
-| `HomebrewFormula` | install, upgrade or remove a formula |
-| `HomebrewCask` | install, upgrade or remove a cask |
+| `HomebrewTap` | `brew tap`, and `brew trust` for a third-party tap |
+| `HomebrewFormula` | install, upgrade or remove a formula; start or stop its `brew services` service |
+| `HomebrewCask` | install, upgrade or remove a cask; adopt an app installed by hand |
 | `MacAppStoreApp` | install an App Store app with `mas` |
 | `MacDefaults` | set or delete `defaults` keys, for a user or system-wide, then restart apps (Dock, Finder…) |
 | `MacFile` | a file's content (inline, base64, or from a Secret or ConfigMap), mode and owner |

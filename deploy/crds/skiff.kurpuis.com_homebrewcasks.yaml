@@ -53,6 +53,16 @@ spec:
             type: object
           spec:
             properties:
+              adopt:
+                description: |-
+                  Adopt takes over an app that's already installed outside Homebrew
+                  (dragged to /Applications, or from the vendor's installer), with
+                  `brew install --adopt`. Without it, Homebrew refuses to install over
+                  the app and the resource fails. Homebrew adopts an app that updates
+                  itself (Chrome, Slack…) whatever its version, and any other app only
+                  if it's the cask's version; otherwise it still fails, and the message
+                  says how to replace it.
+                type: boolean
               ensure:
                 default: present
                 description: Ensure is present (the default) or absent.

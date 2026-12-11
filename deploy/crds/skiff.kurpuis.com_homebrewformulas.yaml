@@ -121,6 +121,17 @@ spec:
                   service. Off by default: deleting a resource then just stops managing
                   it. A Mac that is offline at the time catches up when it is back.
                 type: boolean
+              service:
+                description: |-
+                  Service runs the formula's service, as `brew services` does: started
+                  keeps it loaded (a LaunchAgent of the user who owns Homebrew, so it
+                  needs them logged in) and restarts it if it exited with an error;
+                  stopped unloads it. Empty leaves it alone. With removeOnDelete, the
+                  service is stopped before the formula is uninstalled.
+                enum:
+                - started
+                - stopped
+                type: string
               upgrade:
                 description: |-
                   Upgrade keeps it at the latest version: `brew upgrade` when outdated.

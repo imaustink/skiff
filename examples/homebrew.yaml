@@ -4,6 +4,7 @@ kind: HomebrewTap
 metadata: {name: hashicorp, namespace: mac-system}
 spec:
   name: hashicorp/tap
+  trusted: true                   # Homebrew 7 won't install from an untrusted tap
 ---
 apiVersion: skiff.kurpuis.com/v1alpha1
 kind: HomebrewFormula
@@ -19,11 +20,25 @@ spec:
   name: mas                       # needed by MacAppStoreApp
 ---
 apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewFormula
+metadata: {name: ollama, namespace: mac-system}
+spec:
+  name: ollama
+  service: started                # brew services start, as the Homebrew owner
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
 kind: HomebrewCask
 metadata: {name: firefox, namespace: mac-system}
 spec:
   name: firefox
   removeOnDelete: true            # uninstall it when this resource is deleted
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: HomebrewCask
+metadata: {name: slack, namespace: mac-system}
+spec:
+  name: slack
+  adopt: true                     # take over a Slack.app installed by hand
 ---
 # Not on the laptops.
 apiVersion: skiff.kurpuis.com/v1alpha1

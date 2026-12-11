@@ -33,6 +33,13 @@ type HomebrewTapSpec struct {
 	// URL clones the tap from somewhere other than GitHub.
 	// +optional
 	URL string `json:"url,omitempty"`
+	// Trusted lets Homebrew load the tap's formulae and casks (`brew trust
+	// --tap`). Homebrew 7 refuses to install from a third-party tap that
+	// isn't trusted. False leaves the trust as it is; with removeOnDelete,
+	// the tap is untrusted along with being untapped. Ignored by a Homebrew
+	// without `brew trust`, which loads every tap.
+	// +optional
+	Trusted bool `json:"trusted,omitempty"`
 }
 
 // HomebrewFormula installs a Homebrew formula.
@@ -46,9 +53,29 @@ type HomebrewTapSpec struct {
 type HomebrewFormula struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              HomebrewPackageSpec `json:"spec"`
+	Spec              HomebrewFormulaSpec `json:"spec"`
 	Status            Status              `json:"status,omitempty"`
 }
+
+type HomebrewFormulaSpec struct {
+	HomebrewPackageSpec `json:",inline"`
+	// Service runs the formula's service, as `brew services` does: started
+	// keeps it loaded (a LaunchAgent of the user who owns Homebrew, so it
+	// needs them logged in) and restarts it if it exited with an error;
+	// stopped unloads it. Empty leaves it alone. With removeOnDelete, the
+	// service is stopped before the formula is uninstalled.
+	// +kubebuilder:validation:Enum=started;stopped
+	// +optional
+	Service ServiceState `json:"service,omitempty"`
+}
+
+// ServiceState is whether a Homebrew service should run.
+type ServiceState string
+
+const (
+	ServiceStarted ServiceState = "started"
+	ServiceStopped ServiceState = "stopped"
+)
 
 // HomebrewCask installs a Homebrew cask (a Mac app).
 //
@@ -61,8 +88,21 @@ type HomebrewFormula struct {
 type HomebrewCask struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              HomebrewPackageSpec `json:"spec"`
-	Status            Status              `json:"status,omitempty"`
+	Spec              HomebrewCaskSpec `json:"spec"`
+	Status            Status           `json:"status,omitempty"`
+}
+
+type HomebrewCaskSpec struct {
+	HomebrewPackageSpec `json:",inline"`
+	// Adopt takes over an app that's already installed outside Homebrew
+	// (dragged to /Applications, or from the vendor's installer), with
+	// `brew install --adopt`. Without it, Homebrew refuses to install over
+	// the app and the resource fails. Homebrew adopts an app that updates
+	// itself (Chrome, Slack…) whatever its version, and any other app only
+	// if it's the cask's version; otherwise it still fails, and the message
+	// says how to replace it.
+	// +optional
+	Adopt bool `json:"adopt,omitempty"`
 }
 
 type HomebrewPackageSpec struct {
