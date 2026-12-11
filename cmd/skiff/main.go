@@ -280,7 +280,7 @@ func runDaemon(ctx context.Context, args []string) error {
 	ready := make(chan struct{})
 	errc := make(chan error, 3)
 	go func() {
-		errc <- node.Run(ctx, client, node.Spec(cfg.NodeName, cfg.NodeIP, config.ManagedLabel, facts), ready)
+		errc <- node.Run(ctx, client, node.Spec(cfg.NodeName, cfg.NodeIP, config.ManagedLabel, version, facts), ready)
 	}()
 	select {
 	case <-ready:
