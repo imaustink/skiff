@@ -3,6 +3,7 @@ package reconcile
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -133,7 +134,41 @@ type brewTap struct{ b *brew }
 func (r *brewTap) Kind() string { return "HomebrewTap" }
 
 type tapUndo struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Trusted bool   `json:"trusted,omitempty"`
+}
+
+// trustedTaps returns the taps Homebrew trusts, lower-case, or ok=false
+// for a Homebrew without `brew trust` (before 7), which trusts every tap.
+func (b *brew) trustedTaps(env *Env) (taps map[string]bool, ok bool, err error) {
+	r, err := b.run(env, "trust", "--json=v1")
+	if err != nil {
+		if noTrustCommand(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	taps, err = parseTrusted(r.Stdout)
+	return taps, err == nil, err
+}
+
+func noTrustCommand(err error) bool {
+	return strings.Contains(err.Error(), "Unknown command")
+}
+
+// parseTrusted reads `brew trust --json=v1`.
+func parseTrusted(out string) (map[string]bool, error) {
+	var t struct {
+		Taps []string `json:"taps"`
+	}
+	if err := json.Unmarshal([]byte(out), &t); err != nil {
+		return nil, fmt.Errorf("reading brew trust --json=v1: %w", err)
+	}
+	taps := map[string]bool{}
+	for _, n := range t.Taps {
+		taps[strings.ToLower(n)] = true
+	}
+	return taps, nil
 }
 
 func (r *brewTap) Apply(env *Env, obj *unstructured.Unstructured) Result {
@@ -168,7 +203,24 @@ func (r *brewTap) Apply(env *Env, obj *unstructured.Unstructured) Result {
 		r.b.invalidate()
 		res.Message = "tapped just now"
 	}
-	res.RemoveOnDelete, res.Undo = t.Spec.RemoveOnDelete, mustJSON(tapUndo{t.Spec.Name})
+	if t.Spec.Trusted {
+		trusted, supported, err := r.b.trustedTaps(env)
+		if err != nil {
+			return failed(err)
+		}
+		switch {
+		case !supported:
+			res.Message += "; this Homebrew trusts every tap"
+		case !trusted[strings.ToLower(t.Spec.Name)]:
+			if _, err := r.b.run(env, "trust", "--tap", t.Spec.Name); err != nil {
+				return failed(err)
+			}
+			res.Message += ", trusted just now"
+		default:
+			res.Message += ", trusted"
+		}
+	}
+	res.RemoveOnDelete, res.Undo = t.Spec.RemoveOnDelete, mustJSON(tapUndo{t.Spec.Name, t.Spec.Trusted})
 	return res
 }
 
@@ -179,6 +231,11 @@ func (r *brewTap) Undo(env *Env, undo json.RawMessage) error {
 	}
 	_, err := r.b.run(env, "untap", u.Name)
 	r.b.invalidate()
+	if err == nil && u.Trusted {
+		if _, uerr := r.b.run(env, "untrust", "--tap", u.Name); uerr != nil && !noTrustCommand(uerr) {
+			return uerr
+		}
+	}
 	return err
 }
 
@@ -205,22 +262,112 @@ func (r *brewPackage) flag() string {
 
 type pkgUndo struct {
 	Name string `json:"name"`
+	// Service: stop the formula's service before uninstalling it.
+	Service bool `json:"service,omitempty"`
+}
+
+// installArgs is the `brew install` command line for a package.
+func installArgs(flag, name string, adopt bool) []string {
+	args := []string{"install", "--" + flag}
+	if adopt {
+		args = append(args, "--adopt")
+	}
+	return append(args, name)
+}
+
+// installHint adds what to do about the usual reason a cask fails to
+// install: an app (or font, binary…) already there, outside Homebrew. The
+// texts are Homebrew's (cask/artifact/moved.rb).
+func installHint(err error, name string, adopt bool) error {
+	msg := err.Error()
+	switch {
+	case !adopt && strings.Contains(msg, "It seems there is already a"):
+		return fmt.Errorf("%w; set adopt: true to take over what's there", err)
+	case adopt && strings.Contains(msg, "is different from the one being installed"):
+		return fmt.Errorf("%w; what's there isn't the cask's version, so it can't be adopted: replace it once on the Mac with brew install --cask --force %s", err, name)
+	}
+	return err
+}
+
+// serviceInfo is the part of `brew services info --json` skiff reads.
+type serviceInfo struct {
+	Loaded   bool   `json:"loaded"`
+	Status   string `json:"status"`
+	ExitCode *int   `json:"exit_code"`
+}
+
+func parseServiceInfo(out string) (serviceInfo, error) {
+	var l []serviceInfo
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		return serviceInfo{}, fmt.Errorf("reading brew services info: %w", err)
+	}
+	if len(l) == 0 {
+		return serviceInfo{}, errors.New("brew services info: no service")
+	}
+	return l[0], nil
+}
+
+// serviceAction is the `brew services` subcommand that takes a service from
+// what it is to what the spec wants, or "" when it's there already.
+func serviceAction(want v1alpha1.ServiceState, s serviceInfo) string {
+	switch want {
+	case v1alpha1.ServiceStarted:
+		if !s.Loaded {
+			return "start"
+		}
+		if s.Status == "error" {
+			return "restart"
+		}
+	case v1alpha1.ServiceStopped:
+		if s.Loaded {
+			return "stop"
+		}
+	}
+	return ""
+}
+
+// service brings a formula's service to the state the spec wants and says
+// what it did.
+func (r *brewPackage) service(env *Env, name string, want v1alpha1.ServiceState) (string, error) {
+	out, err := r.b.run(env, "services", "info", "--json", name)
+	if err != nil {
+		return "", err
+	}
+	info, err := parseServiceInfo(out.Stdout)
+	if err != nil {
+		return "", err
+	}
+	action := serviceAction(want, info)
+	if action == "" {
+		return "service " + string(want), nil
+	}
+	if _, err := r.b.run(env, "services", action, name); err != nil {
+		return "", fmt.Errorf("brew services %s %s: %w", action, name, err)
+	}
+	if action == "restart" {
+		return "service restarted just now (it had exited with an error)", nil
+	}
+	return "service " + string(want) + " just now", nil
 }
 
 func (r *brewPackage) Apply(env *Env, obj *unstructured.Unstructured) Result {
-	var spec v1alpha1.HomebrewPackageSpec
+	var (
+		spec    v1alpha1.HomebrewPackageSpec
+		adopt   bool
+		service v1alpha1.ServiceState
+	)
 	if r.cask {
 		c, err := decode[v1alpha1.HomebrewCask](obj)
 		if err != nil {
 			return failed(err)
 		}
-		spec = c.Spec
+		spec, adopt = c.Spec.HomebrewPackageSpec, c.Spec.Adopt
 	} else {
 		f, err := decode[v1alpha1.HomebrewFormula](obj)
 		if err != nil {
 			return failed(err)
 		}
-		spec = f.Spec
+		spec, service = f.Spec.HomebrewPackageSpec, f.Spec.Service
 	}
 	list, err := r.b.list(env, r.flag())
 	if err != nil {
@@ -241,11 +388,14 @@ func (r *brewPackage) Apply(env *Env, obj *unstructured.Unstructured) Result {
 	switch {
 	case !have:
 		r.b.update(env)
-		if _, err := r.b.run(env, "install", "--"+r.flag(), spec.Name); err != nil {
-			return failed(err)
+		if _, err := r.b.run(env, installArgs(r.flag(), spec.Name, adopt)...); err != nil {
+			return failed(installHint(err, spec.Name, adopt))
 		}
 		r.b.invalidate()
 		res.Message = "installed just now"
+		if adopt {
+			res.Message = "installed (adopted) just now"
+		}
 	case spec.Upgrade:
 		out, err := r.b.run(env, "outdated", "--"+r.flag(), "--quiet", spec.Name)
 		if err == nil && strings.TrimSpace(out.Stdout) != "" {
@@ -259,7 +409,14 @@ func (r *brewPackage) Apply(env *Env, obj *unstructured.Unstructured) Result {
 			res.Message = "installed, up to date"
 		}
 	}
-	res.RemoveOnDelete, res.Undo = spec.RemoveOnDelete, mustJSON(pkgUndo{spec.Name})
+	if service != "" {
+		msg, err := r.service(env, spec.Name, service)
+		if err != nil {
+			return failed(err)
+		}
+		res.Message += "; " + msg
+	}
+	res.RemoveOnDelete, res.Undo = spec.RemoveOnDelete, mustJSON(pkgUndo{spec.Name, service == v1alpha1.ServiceStarted})
 	return res
 }
 
@@ -271,6 +428,10 @@ func (r *brewPackage) Undo(env *Env, undo json.RawMessage) error {
 	list, err := r.b.list(env, r.flag())
 	if err != nil || !installed(list, u.Name) {
 		return err
+	}
+	if u.Service {
+		// Best effort: uninstall goes ahead if the service is already gone.
+		_, _ = r.b.run(env, "services", "stop", u.Name)
 	}
 	_, err = r.b.run(env, "uninstall", "--"+r.flag(), u.Name)
 	r.b.invalidate()
