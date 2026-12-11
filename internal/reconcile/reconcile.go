@@ -79,6 +79,7 @@ func All() []Reconciler {
 		&sshServer{}, &sshHostKey{}, &authorizedKeys{}, &sshKey{}, &sshConfig{}, &knownHosts{}, &wireGuard{},
 		&macUser{}, &macGroup{}, &sudoers{}, &rosetta{}, &nvram{}, &timeMachine{}, &printer{}, &loginItem{},
 		&userPackage{},
+		&download{},
 	}
 }
 
