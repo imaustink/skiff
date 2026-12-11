@@ -44,6 +44,9 @@ type Config struct {
 	Disabled map[string]bool
 	// Resync re-applies everything this often, to correct drift.
 	Resync time.Duration
+	// OnSynced, if set, is called once the caches have synced: the
+	// reconciler is serving (the skiff pod's Ready).
+	OnSynced func()
 }
 
 type Controller struct {
@@ -191,6 +194,9 @@ func (c *Controller) Run(ctx context.Context) error {
 		return ctx.Err()
 	}
 	log.G(ctx).Infof("controller watching %d kinds in %s", len(c.inf), c.cfg.Namespace)
+	if c.cfg.OnSynced != nil {
+		c.cfg.OnSynced()
+	}
 	c.markAll()
 
 	resync := time.NewTicker(c.cfg.Resync)

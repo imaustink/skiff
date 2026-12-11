@@ -7,6 +7,10 @@ import (
 	"testing"
 
 	v1 "github.com/imaustink/skiff/api/v1alpha1"
+	"github.com/imaustink/skiff/internal/config"
+	"github.com/imaustink/skiff/internal/pods"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/yaml"
 )
@@ -65,5 +69,33 @@ func TestCRDs(t *testing.T) {
 		if !strings.Contains(string(kz), f) {
 			t.Errorf("%s not in crds/kustomization.yaml (make crds)", f)
 		}
+	}
+}
+
+// TestDaemonSet: the DaemonSet's pods are ones a Mac runs, in the namespace
+// and from the image a Mac's default config accepts.
+func TestDaemonSet(t *testing.T) {
+	b, err := os.ReadFile("workload/daemonset.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ds appsv1.DaemonSet
+	if err := yaml.UnmarshalStrict(b, &ds); err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.Config
+	cfg.Defaults()
+	m := pods.New(pods.Config{Namespace: cfg.Namespace, Image: cfg.Image})
+	p := &corev1.Pod{ObjectMeta: ds.Spec.Template.ObjectMeta, Spec: ds.Spec.Template.Spec}
+	p.Namespace = ds.Namespace
+	if why := m.Check(p); why != "" {
+		t.Fatalf("a Mac would refuse the DaemonSet's pod: %s", why)
+	}
+	tolerates := false
+	for _, tol := range ds.Spec.Template.Spec.Tolerations {
+		tolerates = tolerates || tol.Key == config.ManagedLabel
+	}
+	if !tolerates || ds.Spec.Template.Spec.NodeSelector[config.ManagedLabel] != "true" {
+		t.Fatal("the DaemonSet doesn't select and tolerate Macs")
 	}
 }
