@@ -114,9 +114,11 @@ All in `skiff.kurpuis.com/v1alpha1`. One example of each is in
 | `MacTimeMachine` | Time Machine destinations (SMB share or disk), exclusions, automatic backups |
 | `MacPrinter` | a printer queue, driverless IPP Everywhere by default; default printer, sharing |
 | `MacLoginItem` | an app opened when a user logs in |
+| `MacUserPackage` | a user's npm, pipx, cargo or go package, or VS Code extension |
 
 Order on each pass: system settings, then users and groups, taps, packages,
-WireGuard tunnels, App Store apps and printers, files and sudoers, SSH,
+WireGuard tunnels, App Store apps and printers, files and sudoers, user
+packages (after files, so a managed `.npmrc` is in place), SSH,
 defaults, launch services and login items, and scripts last, so a script can
 rely on everything else being in place.
 
@@ -330,6 +332,17 @@ kubectl -n mac-system logs -f skiff-xxxxx       # the Mac's log, live
   opens an app in the middle of someone's session.
 - **`MacAppStoreApp`** needs `mas` installed (a `HomebrewFormula` will do)
   and someone signed in to the App Store.
+- **`MacUserPackage`** runs the user's own package manager as them, with
+  the manager's directory first in PATH. skiff looks for it where it
+  usually is: npm in nvm's default Node (`~/.nvm/alias/default`, followed
+  through aliases), then Homebrew's; pipx in `~/.local/bin` or Homebrew;
+  cargo in `~/.cargo/bin`; go from Homebrew or `/usr/local/go`; VS Code's
+  `code` inside the app. Anywhere else (volta, fnm, asdf), set `command`.
+  The message says which it used. Global npm packages belong to one Node
+  version, so a new nvm default starts without them, and skiff installs
+  them there. `go` has no list: the binary in `GOBIN` (or `GOPATH/bin`) is
+  the record, and one built from a different package is reported, not
+  overwritten.
 - **A label change on a Mac reapplies everything there**, since which
   resources select it may have changed. Cheap, but not free with many
   packages.
