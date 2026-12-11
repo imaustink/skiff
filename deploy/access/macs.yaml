@@ -44,6 +44,7 @@ rules:
       - macnvrams
       - mactimemachines
       - macloginitems
+      - macdownloads
       - macprinters
     verbs: ["get", "list", "watch"]
   - apiGroups: ["skiff.kurpuis.com"]
@@ -76,6 +77,7 @@ rules:
       - macnvrams/status
       - mactimemachines/status
       - macloginitems/status
+      - macdownloads/status
       - macprinters/status
     verbs: ["get", "patch", "update"]
 ---

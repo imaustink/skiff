@@ -6,6 +6,7 @@ resources:
   - skiff.kurpuis.com_homebrewtaps.yaml
   - skiff.kurpuis.com_macappstoreapps.yaml
   - skiff.kurpuis.com_macdefaults.yaml
+  - skiff.kurpuis.com_macdownloads.yaml
   - skiff.kurpuis.com_macfiles.yaml
   - skiff.kurpuis.com_macfirewalls.yaml
   - skiff.kurpuis.com_macgroups.yaml
