@@ -1,0 +1,225 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: macuserpackages.skiff.kurpuis.com
+spec:
+  group: skiff.kurpuis.com
+  names:
+    categories:
+    - skiff
+    kind: MacUserPackage
+    listKind: MacUserPackageList
+    plural: macuserpackages
+    shortNames:
+    - userpackage
+    - userpkg
+    singular: macuserpackage
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.user
+      name: User
+      type: string
+    - jsonPath: .spec.manager
+      name: Manager
+      type: string
+    - jsonPath: .spec.name
+      name: Package
+      type: string
+    - jsonPath: .spec.ensure
+      name: Ensure
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          MacUserPackage installs a package with a user's own package manager: a
+          global npm package, a pipx app, a `cargo install` or `go install` tool,
+          or a VS Code extension. It runs as that user, with the manager skiff
+          finds for them (or Command), and checks the manager's own list.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              command:
+                description: |-
+                  Command is the package manager's path, when it isn't where skiff
+                  looks: /Users/alice/.volta/bin/npm.
+                pattern: ^/
+                type: string
+              ensure:
+                default: present
+                description: Ensure is present (the default) or absent.
+                enum:
+                - present
+                - absent
+                type: string
+              manager:
+                description: |-
+                  Manager installs it. skiff looks for it where it's usually installed:
+                  npm in nvm's default Node, then Homebrew's; pipx, cargo (~/.cargo/bin)
+                  and go from Homebrew or their installers; vscode is the `code`
+                  command in Visual Studio Code.app.
+                enum:
+                - npm
+                - pipx
+                - cargo
+                - go
+                - vscode
+                type: string
+              name:
+                description: |-
+                  Name is the package as the manager lists it: an npm package
+                  (@scope/name), a pipx or cargo package, the package path to `go
+                  install` (golang.org/x/tools/cmd/goimports), or a VS Code extension
+                  (publisher.extension).
+                pattern: ^[^-\s][^\s]*$
+                type: string
+              nodeSelector:
+                description: |-
+                  NodeSelector picks the Macs this applies to, by Node label. Empty means
+                  every Mac.
+                properties:
+                  matchExpressions:
+                    description: matchExpressions is a list of label selector requirements.
+                      The requirements are ANDed.
+                    items:
+                      description: |-
+                        A label selector requirement is a selector that contains values, a key, and an operator that
+                        relates the key and values.
+                      properties:
+                        key:
+                          description: key is the label key that the selector applies
+                            to.
+                          type: string
+                        operator:
+                          description: |-
+                            operator represents a key's relationship to a set of values.
+                            Valid operators are In, NotIn, Exists and DoesNotExist.
+                          type: string
+                        values:
+                          description: |-
+                            values is an array of string values. If the operator is In or NotIn,
+                            the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                            the values array must be empty. This array is replaced during a strategic
+                            merge patch.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - key
+                      - operator
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                      map is equivalent to an element of matchExpressions, whose key field is "key", the
+                      operator is "In", and the values array contains only "value". The requirements are ANDed.
+                    type: object
+                type: object
+                x-kubernetes-map-type: atomic
+              removeOnDelete:
+                description: |-
+                  RemoveOnDelete undoes the change when the resource is deleted or stops
+                  selecting the Mac: uninstall the package, delete the file, unload the
+                  service. Off by default: deleting a resource then just stops managing
+                  it. A Mac that is offline at the time catches up when it is back.
+                type: boolean
+              source:
+                description: |-
+                  Source installs from somewhere other than the registry: a git URL
+                  (cargo, npm, pipx), a tarball or a path (npm, pipx), or a .vsix file
+                  (vscode). Name is still what the package is called once installed.
+                  Not for go: put a version in Version.
+                pattern: ^[^-\s][^\s]*$
+                type: string
+              user:
+                description: User whose package it is. "$(CONSOLE_USER)" works.
+                minLength: 1
+                type: string
+              version:
+                description: |-
+                  Version to install; empty is the latest. An installed package is left
+                  at whatever version it has.
+                pattern: ^[^-\s][^\s]*$
+                type: string
+            required:
+            - manager
+            - name
+            - user
+            type: object
+          status:
+            description: Status is in every kind.
+            properties:
+              nodes:
+                description: Nodes has one entry per Mac the resource applies to.
+                items:
+                  description: NodeStatus is one Mac's report.
+                  properties:
+                    lastTransitionTime:
+                      description: LastTransitionTime is when Phase last changed.
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    name:
+                      description: Name is the Mac's Node name.
+                      type: string
+                    observedGeneration:
+                      description: ObservedGeneration is the generation this report
+                        is for.
+                      format: int64
+                      type: integer
+                    phase:
+                      description: Phase is one Mac's result for one resource.
+                      enum:
+                      - Applied
+                      - Pending
+                      - Failed
+                      - Conflict
+                      - Disabled
+                      - RequiresRoot
+                      type: string
+                  required:
+                  - name
+                  - phase
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

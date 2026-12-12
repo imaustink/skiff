@@ -1,0 +1,46 @@
+# Packages from a user's own package managers, installed as that user.
+# skiff finds the manager where it usually is (npm in nvm's default Node,
+# then Homebrew's), or at `command`.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUserPackage
+metadata: {name: alice-devcontainers, namespace: mac-system}
+spec:
+  user: alice
+  manager: npm
+  name: "@devcontainers/cli"
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUserPackage
+metadata: {name: alice-go-ext, namespace: mac-system}
+spec:
+  user: $(CONSOLE_USER)
+  manager: vscode
+  name: golang.go
+  removeOnDelete: true            # uninstall the extension when this goes
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUserPackage
+metadata: {name: alice-goimports, namespace: mac-system}
+spec:
+  user: alice
+  manager: go
+  name: golang.org/x/tools/cmd/goimports
+  version: v0.30.0                # default: latest, when first installed
+---
+# From git rather than crates.io.
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUserPackage
+metadata: {name: alice-cross, namespace: mac-system}
+spec:
+  user: alice
+  manager: cargo
+  name: cross
+  source: https://github.com/cross-rs/cross
+---
+apiVersion: skiff.kurpuis.com/v1alpha1
+kind: MacUserPackage
+metadata: {name: alice-ufbt, namespace: mac-system}
+spec:
+  user: alice
+  manager: pipx
+  name: ufbt

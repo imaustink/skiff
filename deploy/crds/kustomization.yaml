@@ -28,5 +28,6 @@ resources:
   - skiff.kurpuis.com_macsudoers.yaml
   - skiff.kurpuis.com_mactimemachines.yaml
   - skiff.kurpuis.com_mactimezones.yaml
+  - skiff.kurpuis.com_macuserpackages.yaml
   - skiff.kurpuis.com_macusers.yaml
   - skiff.kurpuis.com_macwireguards.yaml
