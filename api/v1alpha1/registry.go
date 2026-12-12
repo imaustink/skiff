@@ -39,6 +39,7 @@ var Kinds = []KindInfo{
 	{Kind: "MacSudoers", Plural: "macsudoers", Order: 40},
 	// After files, so a managed .npmrc or pip.conf is there first.
 	{Kind: "MacUserPackage", Plural: "macuserpackages", Order: 42},
+	{Kind: "MacDownload", Plural: "macdownloads", Order: 40},
 	{Kind: "MacSSHHostKey", Plural: "macsshhostkeys", Order: 45},
 	{Kind: "MacSSHServer", Plural: "macsshservers", OnePerMac: true, Order: 45},
 	{Kind: "MacSSHKey", Plural: "macsshkeys", Order: 45},

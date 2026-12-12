@@ -43,6 +43,7 @@ func TestExamples(t *testing.T) {
 		"MacTimeMachine":       func() any { return &v1.MacTimeMachine{} },
 		"MacLoginItem":         func() any { return &v1.MacLoginItem{} },
 		"MacUserPackage":       func() any { return &v1.MacUserPackage{} },
+		"MacDownload":          func() any { return &v1.MacDownload{} },
 		"MacPrinter":           func() any { return &v1.MacPrinter{} },
 	}
 	files, _ := filepath.Glob("../../examples/*.yaml")
