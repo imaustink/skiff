@@ -121,6 +121,14 @@ spec:
                   service. Off by default: deleting a resource then just stops managing
                   it. A Mac that is offline at the time catches up when it is back.
                 type: boolean
+              trusted:
+                description: |-
+                  Trusted lets Homebrew load the tap's formulae and casks (`brew trust
+                  --tap`). Homebrew 7 refuses to install from a third-party tap that
+                  isn't trusted. False leaves the trust as it is; with removeOnDelete,
+                  the tap is untrusted along with being untapped. Ignored by a Homebrew
+                  without `brew trust`, which loads every tap.
+                type: boolean
               url:
                 description: URL clones the tap from somewhere other than GitHub.
                 type: string
