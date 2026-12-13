@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -185,13 +186,13 @@ func (wireGuard) Apply(env *Env, obj *unstructured.Unstructured) Result {
 	label := wgLabel(s.Name)
 	d := launchd.Domain{Target: "system", Dir: env.Path("/Library/LaunchDaemons")}
 	res := Result{Phase: v1alpha1.Applied, RemoveOnDelete: s.RemoveOnDelete,
-		Undo: mustJSON(wgUndo{Name: s.Name, Label: label, Files: []string{confPath, keyPath}})}
+		Undo: mustJSON(wgUndo{Name: s.Name, Label: label, Files: []string{confPath}})}
 
 	if !env.Dev() && !run.Root() {
 		return needsRoot([]string{"set up WireGuard tunnel " + s.Name})
 	}
 	if ensureOf(s.Ensure) == v1alpha1.Absent {
-		if err := wgDown(env, s.Name, label, d, confPath, keyPath); err != nil {
+		if err := wgDown(env, s.Name, label, d, confPath); err != nil {
 			return failed(err)
 		}
 		res.Message = "removed"
@@ -288,7 +289,14 @@ func (wireGuard) Apply(env *Env, obj *unstructured.Unstructured) Result {
 	return res
 }
 
+// wgDown takes a tunnel down and removes its config and job. The key stays:
+// it's the Mac's identity to the server, which knows only its public key.
+// A Mac that made a new one (the tunnel taken down when a node was renamed,
+// say, then brought back) would be cut off until someone updated the
+// server, possibly with no way to reach the Mac. Delete the key file by hand
+// to rotate it.
 func wgDown(env *Env, name, label string, d launchd.Domain, files ...string) error {
+	files = slices.DeleteFunc(slices.Clone(files), func(f string) bool { return strings.HasSuffix(f, ".key") })
 	if env.Dev() { // nothing was started; leave the real Mac alone
 		_, err := removeFiles(files...)
 		return err

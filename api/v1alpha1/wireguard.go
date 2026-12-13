@@ -29,7 +29,8 @@ type MacWireGuard struct {
 type MacWireGuardSpec struct {
 	Target `json:",inline"`
 	// Ensure absent, or removeOnDelete on delete, takes the tunnel down and
-	// removes its config, job and key.
+	// removes its config and job. The key stays, so the server still knows
+	// the Mac if the tunnel comes back; delete it by hand to rotate.
 	Lifecycle `json:",inline"`
 	// Name of the tunnel: `wg-quick up <name>`, /etc/wireguard/<name>.conf.
 	// On macOS the interface itself is a utunN (`sudo wg show` lists it).
