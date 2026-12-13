@@ -171,7 +171,10 @@ networks ([examples/wireguard.yaml](examples/wireguard.yaml)).
 
 - **The key is made on the Mac**, once, in `/etc/wireguard/<name>.key`
   (root, 0600), and never leaves it. The public key shows in the resource's
-  status; add it as a peer on the server.
+  status; add it as a peer on the server. Taking the tunnel down (`ensure:
+  absent`, `removeOnDelete`, or the Mac no longer selected, after a node
+  rename say) keeps the key, so the peer still matches when it comes back.
+  To rotate it, delete the key file and update the peer.
 - **The config** is `/etc/wireguard/<name>.conf`, for `wg-quick`. It loads
   the private key from the key file at `PostUp`, so the config holds no
   secret but an optional pre-shared key, from a Secret.

@@ -117,14 +117,36 @@ func TestWireGuardDev(t *testing.T) {
 		t.Fatalf("second apply: %s", res.Message)
 	}
 
-	// Absent removes both files.
+	// Undo, as when the Mac is no longer selected, takes the config but
+	// keeps the key, also from an undo record that lists it (older skiff).
+	if err := (wireGuard{}).Undo(env, mustJSON(wgUndo{Name: "home", Label: wgLabel("home"),
+		Files: []string{filepath.Join(dir, "home.conf"), filepath.Join(dir, "home.key")}})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home.conf")); !os.IsNotExist(err) {
+		t.Fatal("undo left the config")
+	}
+	if strings.TrimSpace(read(t, filepath.Join(dir, "home.key"))) != key {
+		t.Fatal("undo took the key")
+	}
+
+	// Brought back: the same key, so the server still knows this Mac.
+	res = wireGuard{}.Apply(env, o)
+	if strings.Contains(res.Message, "generated") || !strings.Contains(res.Message, "public key "+pub) {
+		t.Fatalf("after undo: %s", res.Message)
+	}
+
+	// Absent takes the config too, and keeps the key.
 	spec["ensure"] = "absent"
 	res = wireGuard{}.Apply(env, obj(t, "MacWireGuard", "home", spec))
 	if res.Phase != v1alpha1.Applied {
 		t.Fatalf("absent: %s: %s", res.Phase, res.Message)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "home.key")); !os.IsNotExist(err) {
-		t.Fatal("key still there")
+	if _, err := os.Stat(filepath.Join(dir, "home.conf")); !os.IsNotExist(err) {
+		t.Fatal("config still there")
+	}
+	if strings.TrimSpace(read(t, filepath.Join(dir, "home.key"))) != key {
+		t.Fatal("absent took the key")
 	}
 }
 
