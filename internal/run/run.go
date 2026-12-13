@@ -55,8 +55,19 @@ func LookupID(uid uint32) (*User, error) {
 	return Lookup(u.Username)
 }
 
-// ConsoleUser is the user logged in at the screen.
+// ConsoleUser is the user logged in at the screen. It asks the window
+// server's record (SCDynamicStore State:/Users/ConsoleUser, through scutil)
+// and falls back to the owner of /dev/console only when that can't be read:
+// macOS can hand /dev/console back to root while a user stays logged in,
+// and then the owner says nobody is there when somebody is.
 func ConsoleUser() (string, error) {
+	cmd := exec.Command("/usr/sbin/scutil")
+	cmd.Stdin = strings.NewReader("show State:/Users/ConsoleUser\n")
+	if out, err := cmd.Output(); err == nil {
+		if name, ok := parseConsoleUser(string(out)); ok {
+			return consoleName(name)
+		}
+	}
 	fi, err := os.Stat("/dev/console")
 	if err != nil {
 		return "", err
@@ -69,10 +80,28 @@ func ConsoleUser() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if u.Username == "root" || u.Username == "_mbsetupuser" {
+	return consoleName(u.Username)
+}
+
+// parseConsoleUser reads the Name out of scutil's State:/Users/ConsoleUser
+// dictionary. ok is false when the key is missing.
+func parseConsoleUser(out string) (string, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		k, v, found := strings.Cut(strings.TrimSpace(line), " : ")
+		if found && k == "Name" {
+			return strings.TrimSpace(v), true
+		}
+	}
+	return "", false
+}
+
+// consoleName turns the login window's own accounts into "nobody".
+func consoleName(name string) (string, error) {
+	switch name {
+	case "", "root", "loginwindow", "_mbsetupuser":
 		return "", errors.New("nobody is logged in at the console")
 	}
-	return u.Username, nil
+	return name, nil
 }
 
 // Root reports whether skiff can act as anyone.
