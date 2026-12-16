@@ -47,6 +47,10 @@ type Config struct {
 	// OnSynced, if set, is called once the caches have synced: the
 	// reconciler is serving (the skiff pod's Ready).
 	OnSynced func()
+	// Observe, if set, hears every outcome reported for a resource, and
+	// Forget when one is gone or no longer selects this Mac (metrics).
+	Observe func(kind, name, phase string)
+	Forget  func(kind, name string)
 }
 
 type Controller struct {
@@ -415,6 +419,9 @@ func (c *Controller) schedule(k string, res reconcile.Result) {
 // forget undoes what a resource did, if it asked for that, once it is gone
 // or no longer selects this Mac.
 func (c *Controller) forget(ctx context.Context, k, why string) {
+	if c.cfg.Forget != nil {
+		c.cfg.Forget(split(k))
+	}
 	e, ok := c.ledger.lookup(k)
 	if !ok {
 		return
@@ -443,6 +450,9 @@ func (c *Controller) gvr(kind string) v1alpha1.KindInfo { return c.kinds[kind] }
 // reports are not resent.
 func (c *Controller) report(ctx context.Context, o *unstructured.Unstructured, res reconcile.Result) {
 	k := key(o.GetKind(), o.GetName())
+	if c.cfg.Observe != nil {
+		c.cfg.Observe(o.GetKind(), o.GetName(), string(res.Phase))
+	}
 	msg := res.Message
 	if len(msg) > 1024 {
 		msg = msg[:1021] + "..."

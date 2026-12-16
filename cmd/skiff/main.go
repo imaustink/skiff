@@ -26,6 +26,7 @@ import (
 	"github.com/imaustink/skiff/internal/kubeletapi"
 	"github.com/imaustink/skiff/internal/launchd"
 	"github.com/imaustink/skiff/internal/logbuf"
+	"github.com/imaustink/skiff/internal/metrics"
 	"github.com/imaustink/skiff/internal/node"
 	"github.com/imaustink/skiff/internal/pods"
 	"github.com/imaustink/skiff/internal/run"
@@ -300,6 +301,13 @@ func runDaemon(ctx context.Context, args []string) error {
 	log.G(ctx).Infof("node %s registered (macOS %s, %s)", cfg.NodeName, facts.MacOSVersion, facts.Model)
 	go node.WatchMACs(ctx, client, cfg.NodeName, facts.MACs, time.Minute, node.MACs)
 
+	// What the kubelet API's metrics pages report.
+	recs := &metrics.Reconciles{}
+	sampler := &metrics.Sampler{}
+	if facts.Battery {
+		sampler.Battery = metrics.PmsetBattery
+	}
+
 	disabled := map[string]bool{}
 	for _, k := range cfg.DisabledKinds {
 		disabled[k] = true
@@ -315,6 +323,7 @@ func runDaemon(ctx context.Context, args []string) error {
 				StateDir: cfg.StateDir(), Root: cfg.Root, Disabled: disabled,
 				Resync:   time.Duration(cfg.ResyncMinutes) * time.Minute,
 				OnSynced: ready,
+				Observe:  recs.Observe, Forget: recs.Forget,
 			})
 			if err != nil {
 				return err
@@ -324,8 +333,8 @@ func runDaemon(ctx context.Context, args []string) error {
 	})
 	go func() { errc <- pm.Run(ctx) }()
 
-	// kubectl logs on that pod: the daemon's recent log, through the k3s
-	// tunnel to a kubelet API on loopback.
+	// kubectl logs on that pod (the daemon's recent log), and the Mac's
+	// metrics, through the k3s tunnel to a kubelet API on loopback.
 	if cfg.KubeletPort > 0 {
 		kapi := kubeletapi.New(kubeletapi.Config{
 			Supervisor: kubeletapi.Supervisor{
@@ -341,6 +350,17 @@ func runDaemon(ctx context.Context, args []string) error {
 				}
 				return logs.Open(ctx, o.Tail, o.Follow), nil
 			},
+			Pages: (&metrics.Pages{
+				NodeName: cfg.NodeName, Version: version, Start: time.Now(),
+				Facts:      metrics.Facts{MacOSVersion: facts.MacOSVersion, Build: facts.Build, Model: facts.Model, Kernel: facts.Kernel},
+				Sampler:    sampler,
+				Reconciles: recs,
+				Pod: func() (metrics.Pod, bool) {
+					i, ok := pm.Info()
+					return metrics.Pod{Namespace: i.Namespace, Name: i.Name, UID: string(i.UID), Container: pods.ContainerName,
+						Start: i.Start, ContainerStart: i.ContainerStart}, ok
+				},
+			}).Handlers(),
 		})
 		go func() {
 			if err := kapi.Run(ctx); err != nil {

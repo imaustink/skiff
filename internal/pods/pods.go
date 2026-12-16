@@ -104,6 +104,25 @@ func (m *Manager) Running() (string, string, bool) {
 	return m.cur.ns, m.cur.name, true
 }
 
+// Info is the skiff pod this Mac runs, for its metrics.
+type Info struct {
+	Namespace, Name string
+	UID             types.UID
+	Start           time.Time // the pod's
+	ContainerStart  time.Time // this run of the reconciler
+}
+
+// Info reports the pod this Mac runs, if any.
+func (m *Manager) Info() (Info, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cur == nil || m.cur.stopped {
+		return Info{}, false
+	}
+	return Info{Namespace: m.cur.ns, Name: m.cur.name, UID: m.cur.uid,
+		Start: m.cur.podStart.Time, ContainerStart: m.cur.started.Time}, true
+}
+
 // Run watches the pods bound to this Mac until ctx ends, then stops the
 // reconciler.
 func (m *Manager) Run(ctx context.Context) error {

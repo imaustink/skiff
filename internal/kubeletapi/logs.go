@@ -24,10 +24,24 @@ type LogsFunc func(ctx context.Context, namespace, pod, container string, opts L
 // ErrNotFound is a pod or container this Mac doesn't run.
 var ErrNotFound = errors.New("not found")
 
-// handler is the kubelet API: /containerLogs/<ns>/<pod>/<container> only.
-// Everything else, exec, attach and port-forward among it, is 404.
-func handler(logs LogsFunc) http.Handler {
+// handler is the kubelet API: /containerLogs/<ns>/<pod>/<container>, and
+// the pages (metrics, the stats summary) at their exact paths. Everything
+// else, exec, attach and port-forward among it, is 404.
+//
+// Callers hold a certificate from the cluster's client CA: the API server's
+// kubelet client, which authorized the request first (pods/log for kubectl
+// logs, nodes/proxy for /api/v1/nodes/<mac>/proxy/...). Nothing else can
+// reach this listener, which is on loopback behind the k3s tunnel.
+func handler(logs LogsFunc, pages map[string]http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := pages[r.URL.Path]; ok {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			h.ServeHTTP(w, r)
+			return
+		}
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		if r.Method != http.MethodGet || len(parts) != 4 || parts[0] != "containerLogs" || logs == nil {
 			http.NotFound(w, r)
