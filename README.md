@@ -318,6 +318,95 @@ kubectl -n mac-system logs -f skiff-xxxxx       # the Mac's log, live
   4 MiB; `--tail` and `-f` work. k3s only: elsewhere, logs are off.
 - **No exec, attach or port-forward.** They answer 404.
 
+## Metrics
+
+The same kubelet API serves the Mac's numbers, like a node's kubelet:
+
+| Path | What |
+|---|---|
+| `/metrics/resource` | The kubelet's resource metrics, with sample timestamps: `node_cpu_usage_seconds_total`, `node_memory_working_set_bytes`, and the `container_*` and `pod_*` series for the skiff pod while it runs. What metrics-server reads. |
+| `/stats/summary` | The kubelet's stats summary (`stats/v1alpha1`): the node's CPU, memory and data volume, and the skiff pod. |
+| `/metrics` | The Mac and skiff, in the Prometheus format. The Mac: `skiff_mac_info` (macOS version and build, model, kernel), `skiff_mac_cpus`, `skiff_mac_cpu_seconds_total` (busy time, all CPUs), `skiff_mac_memory_{total,used,free,wired,compressed}_bytes` (used is Activity Monitor's Memory Used), `skiff_mac_load{minutes}`, `skiff_mac_boot_time_seconds`, `skiff_mac_filesystem_*` for the data volume, and on a laptop `skiff_mac_battery_percent`, `skiff_mac_battery_charging` and `skiff_mac_power_external`. skiff: `skiff_build_info`, `skiff_start_time_seconds`, `skiff_reconciler_running`, `skiff_resources{kind,phase}` (what selects this Mac, by the phase of its last reconcile), `skiff_reconciles_total{kind,phase}`, `skiff_last_applied_timestamp_seconds{kind}`, and `process_*`. A part that can't be read is left out and named in `skiff_mac_read_error{part}`. |
+
+CPU and memory come from Mach's host statistics (cgo; a build without cgo
+leaves them out). The CPU counter carries on past the 32-bit wrap of
+Mach's tick counts while skiff runs; a restart starts it over, which
+`rate()` treats as a counter reset. Readings are cached for 5 seconds and
+the battery (`pmset`) for a minute. There's no `/metrics/cadvisor`: the one
+container is skiff itself, and `/metrics/resource` already covers it.
+
+**Read them through the API server.** Prometheus and metrics-server reach a
+kubelet by dialling the node's address, and nothing in the cluster can
+dial a Mac: the kubelet API is on loopback, and the Mac only dials out.
+Only the API server reaches it, through the tunnel, so read the pages at
+`/api/v1/nodes/<mac>/proxy/metrics` (`…/metrics/resource`,
+`…/stats/summary`):
+
+```sh
+kubectl get --raw /api/v1/nodes/mac-studio/proxy/metrics
+```
+
+This means `kubectl top node` shows `<unknown>` for a Mac: metrics-server
+only dials nodes directly. Leave Macs out of the kube-prometheus-stack
+kubelet scrape too, which also dials port 10250 directly
+(`prometheusOperator.kubeletService.selector:
+skiff.kurpuis.com/managed!=true`), and scrape them through the API server
+instead:
+
+```yaml
+# Prometheus scrape config (kube-prometheus-stack:
+# prometheus.prometheusSpec.additionalScrapeConfigs)
+- job_name: skiff
+  scheme: https
+  tls_config:
+    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+  authorization:
+    credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  kubernetes_sd_configs:
+    - role: node
+      selectors:
+        - role: node
+          label: skiff.kurpuis.com/managed=true
+  relabel_configs:
+    - target_label: __address__
+      replacement: kubernetes.default.svc:443
+    - source_labels: [__meta_kubernetes_node_name]
+      target_label: __metrics_path__
+      replacement: /api/v1/nodes/$1/proxy/metrics
+    - source_labels: [__meta_kubernetes_node_name]
+      target_label: instance   # every target's address is the API server's
+    - source_labels: [__meta_kubernetes_node_name]
+      target_label: node
+```
+
+The API server checks `nodes/proxy` for that path. On a real kubelet,
+`nodes/proxy` also allows exec into any pod on the node, so grant it for
+the Macs alone, by name, not for every node:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: skiff-metrics
+rules:
+  - apiGroups: [""]
+    resources: [nodes/proxy]
+    verbs: [get]
+    resourceNames: [mac-studio, mac-laptop]   # each Mac's node
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: skiff-metrics
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: skiff-metrics }
+subjects:
+  - { kind: ServiceAccount, name: <prometheus>, namespace: <monitoring> }
+```
+
+On a Mac, exec doesn't exist (it answers 404), so the grant reaches the
+metrics, the stats summary and the skiff pod's log. A new Mac needs its name
+added. The same grant lets a person run `kubectl get --raw` on a Mac.
+
 ## Things to know
 
 - **Quote YAML 1.1 booleans** in `MacDefaults` keys and values: kubectl reads
@@ -374,5 +463,7 @@ make build
 
 Layout: `api/v1alpha1` (types), `cmd/skiff`, `internal/controller` (watch,
 order, status, ledger), `internal/reconcile` (one reconciler per kind),
-`internal/node` (Node and facts), `internal/bootstrap` (TLS bootstrap and
+`internal/node` (Node and facts), `internal/kubeletapi` (logs and the
+pages, through the tunnel), `internal/metrics` (the Mac's numbers and the
+pages), `internal/bootstrap` (TLS bootstrap and
 renewal), `internal/launchd`, `deploy/`, `examples/`.

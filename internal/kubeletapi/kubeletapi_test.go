@@ -132,6 +132,9 @@ func TestLogsThroughTheAPI(t *testing.T) {
 			}
 			return io.NopCloser(strings.NewReader("line one\nline two\n")), nil
 		},
+		Pages: map[string]http.Handler{
+			"/metrics": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("m 1\n")) }),
+		},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -181,6 +184,18 @@ func TestLogsThroughTheAPI(t *testing.T) {
 		if code, _, err := get(p, f.clientCA); err != nil || code != 404 {
 			t.Fatalf("%s: %d %v", p, code, err)
 		}
+	}
+	// Pages: at their exact path, GET only.
+	if code, body, err := get("/metrics", f.clientCA); err != nil || code != 200 || body != "m 1\n" {
+		t.Fatalf("/metrics: %d %q %v", code, body, err)
+	}
+	for _, p := range []string{"/metrics/cadvisor", "/metrics/", "/stats/summary"} {
+		if code, _, err := get(p, f.clientCA); err != nil || code != 404 {
+			t.Fatalf("%s: %d %v", p, code, err)
+		}
+	}
+	if _, _, err := get("/metrics", nil); err == nil {
+		t.Fatal("served /metrics to a caller with no certificate")
 	}
 	if _, _, err := get("/containerLogs/mac-system/skiff-a/skiff", nil); err == nil {
 		t.Fatal("served a caller with no certificate")
@@ -243,5 +258,16 @@ func TestAllowed(t *testing.T) {
 	}
 	if allowed("udp", "127.0.0.1:10250", "10250") {
 		t.Error("udp allowed")
+	}
+}
+
+func TestPagesMethods(t *testing.T) {
+	h := handler(nil, map[string]http.Handler{"/metrics": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})})
+	for method, want := range map[string]int{http.MethodGet: 200, http.MethodHead: 200, http.MethodPost: 405, http.MethodDelete: 405} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/metrics", nil))
+		if rec.Code != want {
+			t.Errorf("%s /metrics: %d, want %d", method, rec.Code, want)
+		}
 	}
 }

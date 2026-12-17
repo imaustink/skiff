@@ -28,10 +28,13 @@ type Config struct {
 	Port       int    // the Node's kubelet port, on loopback only
 	Dir        string // serving certificate and client CA
 	Logs       LogsFunc
+	// Pages are served as GETs at exactly these paths: /metrics,
+	// /metrics/resource and /stats/summary.
+	Pages map[string]http.Handler
 }
 
-// Server is the kubelet API: logs only. exec, attach and port-forward
-// don't exist.
+// Server is the kubelet API: logs, metrics and the stats summary. exec,
+// attach and port-forward don't exist.
 type Server struct {
 	cfg      Config
 	cert     atomic.Pointer[tls.Certificate]
@@ -87,7 +90,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 	srv := &http.Server{
-		Handler: handler(s.cfg.Logs),
+		Handler: handler(s.cfg.Logs, s.cfg.Pages),
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -121,7 +124,7 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}
 	}()
-	log.G(ctx).Infof("kubelet API (logs) on %s, through the k3s tunnel", ln.Addr())
+	log.G(ctx).Infof("kubelet API (logs, metrics) on %s, through the k3s tunnel", ln.Addr())
 	if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
