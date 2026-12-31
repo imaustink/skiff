@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/imaustink/skiff/api/v1alpha1"
+	"github.com/imaustink/skiff/internal/run"
 )
 
 func TestParseTrusted(t *testing.T) {
@@ -87,5 +88,33 @@ func TestServiceAction(t *testing.T) {
 	}
 	if _, err := parseServiceInfo(`[]`); err == nil {
 		t.Error("empty list parsed")
+	}
+}
+
+func TestMasChange(t *testing.T) {
+	u := &run.User{Name: "alice", UID: 501, GID: 20, Home: "/Users/alice"}
+	c := masChange("/opt/homebrew/bin/mas", u, "install", 497799835)
+	if c.As != nil {
+		t.Errorf("runs as %s; as anyone but root, mas asks sudo for a password", c.As.Name)
+	}
+	want := []string{"asuser", "501", "/opt/homebrew/bin/mas", "install", "497799835"}
+	if c.Name != "/bin/launchctl" || !reflect.DeepEqual(c.Args, want) {
+		t.Errorf("runs %s %v", c.Name, c.Args)
+	}
+	env := strings.Join(c.Env, "\n")
+	for _, v := range []string{"HOME=/Users/alice", "SUDO_USER=alice", "SUDO_UID=501", "SUDO_GID=20"} {
+		if !strings.Contains(env, v) {
+			t.Errorf("no %s in %v", v, c.Env)
+		}
+	}
+}
+
+func TestMasChangeNeedsRoot(t *testing.T) {
+	if run.Root() {
+		t.Skip("running as root")
+	}
+	err := (&masApp{}).change(nil, "install", 1)
+	if got := failed(err).Phase; got != v1alpha1.RequiresRoot {
+		t.Errorf("phase %s (%v), want RequiresRoot", got, err)
 	}
 }
