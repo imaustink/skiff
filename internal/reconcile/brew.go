@@ -448,7 +448,7 @@ type masUndo struct {
 	AppID int64 `json:"appID"`
 }
 
-func (r *masApp) mas(env *Env, args ...string) (run.Result, error) {
+func (r *masApp) find() (string, *run.User, error) {
 	var bin string
 	for _, p := range []string{"/opt/homebrew/bin/mas", "/usr/local/bin/mas"} {
 		if _, err := os.Stat(p); err == nil {
@@ -456,13 +456,45 @@ func (r *masApp) mas(env *Env, args ...string) (run.Result, error) {
 		}
 	}
 	if bin == "" {
-		return run.Result{}, fmt.Errorf("mas is not installed (add a HomebrewFormula named mas)")
+		return "", nil, fmt.Errorf("mas is not installed (add a HomebrewFormula named mas)")
 	}
 	u, err := lookupUser("$(CONSOLE_USER)")
 	if err != nil {
-		return run.Result{}, fmt.Errorf("the App Store needs a signed-in console user: %w", err)
+		return "", nil, fmt.Errorf("the App Store needs a signed-in console user: %w", err)
 	}
-	return run.Cmd{Name: bin, Args: args, As: u, Timeout: 30 * time.Minute}.Run(env.Ctx)
+	return bin, u, nil
+}
+
+// masChange is `mas install` or `mas uninstall`. Those need root, and get it
+// by running themselves again with sudo, which has nobody to ask for a
+// password here. So start mas the way its sudo would: as root, with SUDO_UID
+// and SUDO_GID naming the user it then acts as, dropping root except to run
+// the installer and to change an app's owner. sudo would also have started
+// it in that user's login session, where the App Store's agents are; a
+// daemon isn't in it, which is what asuser is for.
+func masChange(bin string, u *run.User, verb string, appID int64) run.Cmd {
+	uid, gid := fmt.Sprint(u.UID), fmt.Sprint(u.GID)
+	return run.Cmd{
+		Name: "/bin/launchctl",
+		Args: []string{"asuser", uid, bin, verb, fmt.Sprint(appID)},
+		Env: []string{
+			"HOME=" + u.Home, "SUDO_USER=" + u.Name, "SUDO_UID=" + uid, "SUDO_GID=" + gid,
+			"MAS_NO_AUTO_INDEX=1",
+		},
+		Timeout: 30 * time.Minute,
+	}
+}
+
+func (r *masApp) change(env *Env, verb string, appID int64) error {
+	if !run.Root() {
+		return fmt.Errorf("mas %s %d: %w", verb, appID, run.ErrNeedsRoot)
+	}
+	bin, u, err := r.find()
+	if err != nil {
+		return err
+	}
+	_, err = masChange(bin, u, verb, appID).Run(env.Ctx)
+	return err
 }
 
 // installed looks for the app's receipt, and asks mas only when there is
@@ -478,7 +510,11 @@ func (r *masApp) installed(env *Env, appID int64) (bool, error) {
 }
 
 func (r *masApp) installedIDs(env *Env) (map[string]bool, error) {
-	out, err := r.mas(env, "list")
+	bin, u, err := r.find()
+	if err != nil {
+		return nil, err
+	}
+	out, err := run.Cmd{Name: bin, Args: []string{"list"}, As: u, Timeout: time.Minute}.Run(env.Ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -500,19 +536,18 @@ func (r *masApp) Apply(env *Env, obj *unstructured.Unstructured) Result {
 	if err != nil {
 		return failed(err)
 	}
-	id := fmt.Sprint(a.Spec.AppID)
 	if ensureOf(a.Spec.Ensure) == v1alpha1.Absent {
 		if !installed {
 			return applied("not installed")
 		}
-		if _, err := r.mas(env, "uninstall", id); err != nil {
+		if err := r.change(env, "uninstall", a.Spec.AppID); err != nil {
 			return failed(err)
 		}
 		return applied("uninstalled")
 	}
 	res := applied("installed")
 	if !installed {
-		if _, err := r.mas(env, "install", id); err != nil {
+		if err := r.change(env, "install", a.Spec.AppID); err != nil {
 			return failed(err)
 		}
 		res.Message = "installed just now"
@@ -526,6 +561,11 @@ func (r *masApp) Undo(env *Env, undo json.RawMessage) error {
 	if err := json.Unmarshal(undo, &u); err != nil {
 		return err
 	}
-	_, err := r.mas(env, "uninstall", fmt.Sprint(u.AppID))
-	return err
+	// Someone may have removed it already, and mas fails on an app that
+	// isn't there.
+	installed, err := r.installed(env, u.AppID)
+	if err != nil || !installed {
+		return err
+	}
+	return r.change(env, "uninstall", u.AppID)
 }

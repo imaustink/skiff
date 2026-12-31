@@ -426,7 +426,10 @@ added. The same grant lets a person run `kubectl get --raw` on a Mac.
 - **`MacAppStoreApp`** needs `mas` installed (a `HomebrewFormula` will do)
   and someone signed in to the App Store. An app already in `/Applications`
   is recognized by its App Store receipt, so that doesn't depend on `mas` or
-  Spotlight.
+  Spotlight. Installing and uninstalling need root, so skiff runs `mas` as
+  root on behalf of the console user, the way `sudo mas` would. `mas` can
+  only install an app the signed-in Apple Account already has, and it finds
+  the app to uninstall through Spotlight.
 - **`MacUserPackage`** runs the user's own package manager as them, with
   the manager's directory first in PATH. skiff looks for it where it
   usually is: npm in nvm's default Node (`~/.nvm/alias/default`, followed
