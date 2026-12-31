@@ -424,7 +424,9 @@ added. The same grant lets a person run `kubectl get --raw` on a Mac.
 - **`MacLoginItem`** takes effect at the user's next login, so it never
   opens an app in the middle of someone's session.
 - **`MacAppStoreApp`** needs `mas` installed (a `HomebrewFormula` will do)
-  and someone signed in to the App Store.
+  and someone signed in to the App Store. An app already in `/Applications`
+  is recognized by its App Store receipt, so that doesn't depend on `mas` or
+  Spotlight.
 - **`MacUserPackage`** runs the user's own package manager as them, with
   the manager's directory first in PATH. skiff looks for it where it
   usually is: npm in nvm's default Node (`~/.nvm/alias/default`, followed

@@ -465,6 +465,18 @@ func (r *masApp) mas(env *Env, args ...string) (run.Result, error) {
 	return run.Cmd{Name: bin, Args: args, As: u, Timeout: 30 * time.Minute}.Run(env.Ctx)
 }
 
+// installed looks for the app's receipt, and asks mas only when there is
+// none in /Applications (the App Store can install to another volume). mas
+// finds apps through Spotlight, so while its index is off or being rebuilt
+// `mas list` leaves out apps that are there.
+func (r *masApp) installed(env *Env, appID int64) (bool, error) {
+	if hasReceipt("/Applications", appID) {
+		return true, nil
+	}
+	ids, err := r.installedIDs(env)
+	return ids[fmt.Sprint(appID)], err
+}
+
 func (r *masApp) installedIDs(env *Env) (map[string]bool, error) {
 	out, err := r.mas(env, "list")
 	if err != nil {
@@ -484,13 +496,13 @@ func (r *masApp) Apply(env *Env, obj *unstructured.Unstructured) Result {
 	if err != nil {
 		return failed(err)
 	}
-	ids, err := r.installedIDs(env)
+	installed, err := r.installed(env, a.Spec.AppID)
 	if err != nil {
 		return failed(err)
 	}
 	id := fmt.Sprint(a.Spec.AppID)
 	if ensureOf(a.Spec.Ensure) == v1alpha1.Absent {
-		if !ids[id] {
+		if !installed {
 			return applied("not installed")
 		}
 		if _, err := r.mas(env, "uninstall", id); err != nil {
@@ -499,7 +511,7 @@ func (r *masApp) Apply(env *Env, obj *unstructured.Unstructured) Result {
 		return applied("uninstalled")
 	}
 	res := applied("installed")
-	if !ids[id] {
+	if !installed {
 		if _, err := r.mas(env, "install", id); err != nil {
 			return failed(err)
 		}
